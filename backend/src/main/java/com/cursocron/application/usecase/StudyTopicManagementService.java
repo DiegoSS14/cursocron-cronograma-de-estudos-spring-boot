@@ -1,8 +1,9 @@
 package com.cursocron.application.usecase;
 
+import com.cursocron.application.port.StudyExecutionLogRepositoryPort;
+import com.cursocron.application.port.StudyExecutionLogRepositoryPort.TopicQuestionAggregate;
 import com.cursocron.application.port.StudyPlanRepositoryPort;
 import com.cursocron.application.port.StudyTopicRepositoryPort;
-import com.cursocron.application.port.StudyTopicRepositoryPort.TopicExecutionSummary;
 import com.cursocron.application.usecase.StudyPlanManagementService.TopicWithMetricsView;
 import com.cursocron.domain.exception.DomainValidationException;
 import com.cursocron.domain.exception.HistoricalDataProtectedException;
@@ -30,15 +31,24 @@ public class StudyTopicManagementService {
 
     private final StudyPlanRepositoryPort planRepository;
     private final StudyTopicRepositoryPort topicRepository;
+    private final StudyExecutionLogRepositoryPort executionLogRepository;
+    private final PlanKpiQueryService planKpiQueryService;
+    private final CyclicScheduleManagementService scheduleManagementService;
     private final Clock clock;
 
     public StudyTopicManagementService(
             StudyPlanRepositoryPort planRepository,
             StudyTopicRepositoryPort topicRepository,
+            StudyExecutionLogRepositoryPort executionLogRepository,
+            PlanKpiQueryService planKpiQueryService,
+            CyclicScheduleManagementService scheduleManagementService,
             Clock clock
     ) {
         this.planRepository = planRepository;
         this.topicRepository = topicRepository;
+        this.executionLogRepository = executionLogRepository;
+        this.planKpiQueryService = planKpiQueryService;
+        this.scheduleManagementService = scheduleManagementService;
         this.clock = clock;
     }
 
@@ -75,7 +85,7 @@ public class StudyTopicManagementService {
         );
 
         StudyTopic saved = topicRepository.save(topic);
-        return StudyPlanManagementService.toTopicWithMetrics(saved, TopicExecutionSummary.empty(saved.id()));
+        return toTopicWithMetrics(saved, TopicQuestionAggregate.empty(saved.id()));
     }
 
     @Transactional
@@ -107,8 +117,11 @@ public class StudyTopicManagementService {
         );
 
         StudyTopic saved = topicRepository.save(updated);
-        TopicExecutionSummary summary = topicRepository.findExecutionSummaryByTopicId(saved.id());
-        return StudyPlanManagementService.toTopicWithMetrics(saved, summary);
+        if (existing.isEligibleForCycleProjection() != saved.isEligibleForCycleProjection()) {
+            scheduleManagementService.reprojectActiveSchedulesForTopic(saved.planId(), saved.id());
+        }
+        TopicQuestionAggregate aggregate = executionLogRepository.aggregateByTopicId(saved.id());
+        return toTopicWithMetrics(saved, aggregate);
     }
 
     @Transactional
@@ -165,8 +178,11 @@ public class StudyTopicManagementService {
 
         StudyTopic updated = existing.withArchived(archived, OffsetDateTime.now(clock));
         StudyTopic saved = topicRepository.save(updated);
-        TopicExecutionSummary summary = topicRepository.findExecutionSummaryByTopicId(saved.id());
-        return StudyPlanManagementService.toTopicWithMetrics(saved, summary);
+        if (existing.isEligibleForCycleProjection() != saved.isEligibleForCycleProjection()) {
+            scheduleManagementService.reprojectActiveSchedulesForTopic(saved.planId(), saved.id());
+        }
+        TopicQuestionAggregate aggregate = executionLogRepository.aggregateByTopicId(saved.id());
+        return toTopicWithMetrics(saved, aggregate);
     }
 
     @Transactional
@@ -174,12 +190,24 @@ public class StudyTopicManagementService {
         if (topicRepository.findById(topicId).isEmpty()) {
             throw new ResourceNotFoundException("Tópico não encontrado: " + topicId);
         }
-        if (topicRepository.hasExecutionHistory(topicId)) {
+        if (executionLogRepository.existsByTopicId(topicId)) {
             throw new HistoricalDataProtectedException(
                     "Não é possível excluir este tópico porque já existem execuções registradas no histórico imutável. Arquive o tópico para removê-lo do ciclo preservando o histórico."
             );
         }
         topicRepository.deleteById(topicId);
     }
-}
 
+    private TopicWithMetricsView toTopicWithMetrics(StudyTopic topic, TopicQuestionAggregate aggregate) {
+        int done = aggregate.questionsDone();
+        int correct = aggregate.questionsCorrect();
+        return new TopicWithMetricsView(
+                topic,
+                done,
+                correct,
+                planKpiQueryService.calculateTopicAccuracy(done, correct),
+                done > 0,
+                aggregate.hasExecutionHistory()
+        );
+    }
+}

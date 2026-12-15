@@ -1,6 +1,6 @@
 package com.cursocron.interfaces.rest.dto;
 
-import com.cursocron.application.usecase.StudyPlanManagementService.PlanKpisView;
+import com.cursocron.domain.kpi.ParetoKpiSnapshot;
 import com.cursocron.domain.model.KpiScope;
 
 import java.util.UUID;
@@ -14,16 +14,15 @@ public record PlanKpisResponse(
         double mediaAcertosPercent,
         boolean hasAnsweredQuestions
 ) {
-    public static PlanKpisResponse from(PlanKpisView view) {
+    public static PlanKpisResponse from(ParetoKpiSnapshot snapshot) {
         return new PlanKpisResponse(
-                view.planId(),
-                view.scope(),
-                view.metaTotalQuestoes(),
-                view.questoesRealizadas(),
-                view.progressoGeralPercent().doubleValue(),
-                view.mediaAcertosPercent().doubleValue(),
-                view.hasAnsweredQuestions()
+                snapshot.planId(),
+                snapshot.scope(),
+                snapshot.metaTotalQuestoes(),
+                snapshot.questoesRealizadas(),
+                snapshot.progressoGeralPercent().doubleValue(),
+                snapshot.mediaAcertosPercent().doubleValue(),
+                snapshot.hasAnsweredQuestions()
         );
     }
 }
-

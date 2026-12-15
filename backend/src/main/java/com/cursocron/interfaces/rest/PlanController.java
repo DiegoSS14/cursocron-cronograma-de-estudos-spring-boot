@@ -1,5 +1,6 @@
 package com.cursocron.interfaces.rest;
 
+import com.cursocron.application.usecase.PlanKpiQueryService;
 import com.cursocron.application.usecase.StudyPlanManagementService;
 import com.cursocron.domain.ingestion.PlanIngestionService;
 import com.cursocron.domain.ingestion.StudyPlanDraft;
@@ -11,6 +12,7 @@ import com.cursocron.domain.model.PlanStatus;
 import com.cursocron.domain.model.StudyPlan;
 import com.cursocron.interfaces.rest.dto.CreatePlanRequest;
 import com.cursocron.interfaces.rest.dto.CreateTopicRequest;
+import com.cursocron.interfaces.rest.dto.PlanKpisResponse;
 import com.cursocron.interfaces.rest.dto.StudyPlanDetailResponse;
 import com.cursocron.interfaces.rest.dto.StudyPlanSummaryResponse;
 import com.cursocron.interfaces.rest.dto.UpdatePlanRequest;
@@ -41,13 +43,16 @@ public class PlanController {
 
     private final PlanIngestionService planIngestionService;
     private final StudyPlanManagementService planManagementService;
+    private final PlanKpiQueryService planKpiQueryService;
 
     public PlanController(
             PlanIngestionService planIngestionService,
-            StudyPlanManagementService planManagementService
+            StudyPlanManagementService planManagementService,
+            PlanKpiQueryService planKpiQueryService
     ) {
         this.planIngestionService = planIngestionService;
         this.planManagementService = planManagementService;
+        this.planKpiQueryService = planKpiQueryService;
     }
 
     @GetMapping
@@ -84,6 +89,14 @@ public class PlanController {
         return StudyPlanDetailResponse.from(
                 planManagementService.getPlanDetail(planId, scope, includeArchivedTopics)
         );
+    }
+
+    @GetMapping("/{planId}/kpis")
+    public PlanKpisResponse getPlanKpis(
+            @PathVariable UUID planId,
+            @RequestParam(name = "scope", defaultValue = "PRINCIPAL") KpiScope scope
+    ) {
+        return PlanKpisResponse.from(planKpiQueryService.calculatePlanKpis(planId, scope));
     }
 
     @PutMapping("/{planId}")

@@ -144,6 +144,88 @@ export interface CalendarExceptionDto {
   reason?: string | null;
 }
 
+export interface CreateScheduleRequest {
+  planId: string;
+  name: string;
+  startDate: string;
+  timezone: string;
+  availableDaysOfWeek: DayOfWeekIso[];
+  slotsPerDay: number;
+  slotWindows: SlotWindowDto[];
+  cycleTopicIds: string[];
+  calendarExceptions?: CalendarExceptionDto[];
+  projectionHorizonDays?: number;
+}
+
+export interface UpdateScheduleRequest {
+  name: string;
+  startDate: string;
+  timezone: string;
+  availableDaysOfWeek: DayOfWeekIso[];
+  slotsPerDay: number;
+  slotWindows: SlotWindowDto[];
+  cycleTopicIds: string[];
+  calendarExceptions?: CalendarExceptionDto[];
+  projectionHorizonDays?: number;
+  referenceDate?: string;
+}
+
+export interface UpdateScheduleStatusRequest {
+  status: ScheduleStatus;
+  referenceDate?: string;
+}
+
+export interface CyclicScheduleResponse {
+  id: string;
+  planId: string;
+  planTitle: string;
+  name: string;
+  status: ScheduleStatus;
+  startDate: string;
+  timezone: string;
+  availableDaysOfWeek: DayOfWeekIso[];
+  slotsPerDay: number;
+  activeSlotsCount: number;
+}
+
+export interface CycleSlotResponse {
+  slotOrder: number;
+  topicId: string;
+  subject: string;
+  title: string;
+  block: ParetoBlock;
+  priority: TopicPriority;
+  status: TopicStatus;
+  eligibleForProjection: boolean;
+}
+
+export interface CyclicScheduleDetailResponse extends CyclicScheduleResponse {
+  projectionHorizonDays: number;
+  slotWindows: SlotWindowDto[];
+  cycleSlots: CycleSlotResponse[];
+  calendarExceptions: CalendarExceptionDto[];
+}
+
+export interface UpdateSessionPeriodRequest {
+  plannedStartAt: string;
+  plannedEndAt: string;
+}
+
+export interface CompleteSessionRequest {
+  actualStartAt: string;
+  actualEndAt: string;
+  questionsDone: number;
+  questionsCorrect: number;
+  resultingTopicStatus: "EM_ANDAMENTO" | "DOMINADO";
+}
+
+export interface CheckInResultResponse {
+  executionLog: ExecutionLogResponse;
+  updatedTopic: StudyTopicResponse;
+  principalKpis: PlanKpisResponse;
+  consolidatedKpis: PlanKpisResponse;
+}
+
 export interface ExecutionLogResponse {
   id: string;
   planId: string;
@@ -192,4 +274,15 @@ export interface ScheduledSessionResponse {
   hasTimeConflict: boolean;
   conflictingSessionIds: string[];
   recentExecutions?: ExecutionLogResponse[];
+}
+
+export interface TodayDashboardResponse {
+  referenceDate: string;
+  timezone: string;
+  activePlan: StudyPlanSummaryResponse | null;
+  kpis: PlanKpisResponse | null;
+  activeSchedules: CyclicScheduleResponse[];
+  overdueSessions: ScheduledSessionResponse[];
+  todaySessions: ScheduledSessionResponse[];
+  nextUpcomingSession: ScheduledSessionResponse | null;
 }
