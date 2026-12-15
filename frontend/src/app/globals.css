@@ -1,0 +1,119 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Light Mode — Pareto 80/20 Study Workspace */
+  --bg-canvas: #f8fafc;
+  --fg-canvas: #0f172a;
+  --bg-surface: #ffffff;
+  --fg-surface: #0f172a;
+  --bg-surface-subtle: #f1f5f9;
+  --fg-surface-subtle: #475569;
+  --bg-surface-muted: #f8fafc;
+  --fg-surface-muted: #64748b;
+
+  --primary: #4f46e5;
+  --on-primary: #ffffff;
+  --primary-container: #eef2ff;
+  --on-primary-container: #312e81;
+
+  --secondary: #0f172a;
+  --on-secondary: #ffffff;
+  --muted: #64748b;
+  --low-risk: #94a3b8;
+
+  --outline: #e2e8f0;
+  --outline-strong: #cbd5e1;
+
+  --success: #10b981;
+  --on-success: #054232;
+  --success-container: #ecfdf5;
+  --on-success-container: #065f46;
+
+  --warning: #f59e0b;
+  --on-warning: #451a03;
+  --warning-container: #fffbeb;
+  --on-warning-container: #92400e;
+
+  --error: #dc2626;
+  --on-error: #ffffff;
+  --error-container: #fef2f2;
+  --on-error-container: #991b1b;
+}
+
+.dark {
+  /* Dark Mode — Deep Slate & Luminous Indigo */
+  --bg-canvas: #0b1120;
+  --fg-canvas: #f8fafc;
+  --bg-surface: #111827;
+  --fg-surface: #f1f5f9;
+  --bg-surface-subtle: #1e293b;
+  --fg-surface-subtle: #cbd5e1;
+  --bg-surface-muted: #0f172a;
+  --fg-surface-muted: #94a3b8;
+
+  --primary: #818cf8;
+  --on-primary: #0f172a;
+  --primary-container: #1e1b4b;
+  --on-primary-container: #e0e7ff;
+
+  --secondary: #f1f5f9;
+  --on-secondary: #0f172a;
+  --muted: #94a3b8;
+  --low-risk: #64748b;
+
+  --outline: #1e293b;
+  --outline-strong: #334155;
+
+  --success-container: #064e3b;
+  --on-success-container: #a7f3d0;
+
+  --warning-container: #451a03;
+  --on-warning-container: #fde68a;
+
+  --error-container: #450a0a;
+  --on-error-container: #fecaca;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--fg-canvas);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--fg-canvas);
+    font-family: var(--font-inter), Inter, system-ui, sans-serif;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Pareto 80/20 Principal Block visual framing */
+  .pareto-principal-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--outline);
+    border-left: 3px solid var(--primary);
+    box-shadow:
+      0 1px 3px rgba(15, 23, 42, 0.04),
+      0 8px 24px rgba(15, 23, 42, 0.06);
+  }
+
+  /* Low-Risk Secondary Block subordinate framing */
+  .pareto-low-risk-card {
+    background-color: var(--bg-surface-muted);
+    border: 1px solid var(--outline);
+    color: var(--fg-surface-muted);
+  }
+
+  .safe-bottom-nav {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
