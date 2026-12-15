@@ -445,4 +445,315 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
         assertThat(remainingPending).isEqualTo(0);
         assertThat(remainingCompleted).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("US5: Deve aplicar PUSH_QUEUE, REABSORB_CIRCULAR e KEEP_AS_IS via POST /sessions/{id}/miss com log imutável, isolamento entre cronogramas e proteção 409")
+    void shouldApplyAllThreeMissedSessionStrategiesWithImmutableHistoryAndScheduleIsolation() throws Exception {
+        // 1. Create a plan with 3 PRINCIPAL topics (A, B, C)
+        String createPlanPayload = """
+                {
+                  "title": "Concurso Auditor — Resiliência US5",
+                  "targetExam": "CEBRASPE",
+                  "topics": [
+                    {
+                      "block": "PRINCIPAL",
+                      "subject": "Direito Administrativo",
+                      "title": "Atos Administrativos",
+                      "priority": "ALTA",
+                      "displayOrder": 0,
+                      "recommendedAction": "30 questões CEBRASPE",
+                      "questionGoal": 100
+                    },
+                    {
+                      "block": "PRINCIPAL",
+                      "subject": "Direito Constitucional",
+                      "title": "Controle de Constitucionalidade",
+                      "priority": "ALTA",
+                      "displayOrder": 1,
+                      "recommendedAction": "25 questões STF",
+                      "questionGoal": 100
+                    },
+                    {
+                      "block": "PRINCIPAL",
+                      "subject": "Português",
+                      "title": "Reescritura de Frases",
+                      "priority": "MEDIA",
+                      "displayOrder": 2,
+                      "recommendedAction": "20 questões comentadas",
+                      "questionGoal": 80
+                    }
+                  ]
+                }
+                """;
+
+        MvcResult planRes = mockMvc.perform(post("/api/v1/plans")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPlanPayload))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        JsonNode planNode = objectMapper.readTree(planRes.getResponse().getContentAsString());
+        String planId = planNode.get("id").asText();
+        String topicAId = planNode.get("principalTopics").get(0).get("id").asText();
+        String topicBId = planNode.get("principalTopics").get(1).get("id").asText();
+        String topicCId = planNode.get("principalTopics").get(2).get("id").asText();
+
+        LocalDate baseMonday = LocalDate.now().plusDays(28);
+        while (baseMonday.getDayOfWeek().getValue() != 1) {
+            baseMonday = baseMonday.plusDays(1);
+        }
+        LocalDate tue = baseMonday.plusDays(1);
+        LocalDate wed = baseMonday.plusDays(2);
+        LocalDate thu = baseMonday.plusDays(3);
+        LocalDate fri = baseMonday.plusDays(4);
+        LocalDate nextMon = baseMonday.plusDays(7);
+        LocalDate nextTue = baseMonday.plusDays(8);
+        LocalDate nextWed = baseMonday.plusDays(9);
+
+        // 2. Create TWO active schedules on the same plan (Schedule 1 = target, Schedule 2 = control/isolation)
+        String schedule1Payload = """
+                {
+                  "planId": "%s",
+                  "name": "Turno Manhã — Principal",
+                  "startDate": "%s",
+                  "timezone": "America/Sao_Paulo",
+                  "availableDaysOfWeek": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"],
+                  "slotsPerDay": 1,
+                  "slotWindows": [
+                    { "slotIndex": 0, "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false }
+                  ],
+                  "cycleTopicIds": ["%s", "%s", "%s"],
+                  "projectionHorizonDays": 14
+                }
+                """.formatted(planId, baseMonday, topicAId, topicBId, topicCId);
+
+        MvcResult sch1Res = mockMvc.perform(post("/api/v1/schedules")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(schedule1Payload))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String schedule1Id = objectMapper.readTree(sch1Res.getResponse().getContentAsString()).get("id").asText();
+
+        String schedule2Payload = """
+                {
+                  "planId": "%s",
+                  "name": "Turno Noite — Isolado",
+                  "startDate": "%s",
+                  "timezone": "America/Sao_Paulo",
+                  "availableDaysOfWeek": ["MONDAY", "WEDNESDAY", "FRIDAY"],
+                  "slotsPerDay": 1,
+                  "slotWindows": [
+                    { "slotIndex": 0, "startTime": "20:00", "endTime": "21:30", "crossesMidnight": false }
+                  ],
+                  "cycleTopicIds": ["%s", "%s"],
+                  "projectionHorizonDays": 14
+                }
+                """.formatted(planId, baseMonday, topicBId, topicCId);
+
+        MvcResult sch2Res = mockMvc.perform(post("/api/v1/schedules")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(schedule2Payload))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String schedule2Id = objectMapper.readTree(sch2Res.getResponse().getContentAsString()).get("id").asText();
+
+        // Snapshot Schedule 2 sessions before any /miss operation to prove 100% isolation
+        JsonNode schedule2Before = objectMapper.readTree(mockMvc.perform(get("/api/v1/sessions")
+                        .param("from", baseMonday.toString())
+                        .param("to", baseMonday.plusDays(14).toString())
+                        .param("scheduleId", schedule2Id))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+
+        // Load Schedule 1 initial sessions:
+        // Round 1: Mon(A), Tue(B), Wed(C) | Round 2: Thu(A), Fri(B), NextMon(C) | Round 3: NextTue(A), NextWed(B)...
+        JsonNode initialSch1 = objectMapper.readTree(mockMvc.perform(get("/api/v1/sessions")
+                        .param("from", baseMonday.toString())
+                        .param("to", baseMonday.plusDays(14).toString())
+                        .param("scheduleId", schedule1Id))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+
+        String monSessionId = initialSch1.get(0).get("id").asText();
+        String monStart = initialSch1.get(0).get("plannedStartAt").asText();
+        String monEnd = initialSch1.get(0).get("plannedEndAt").asText();
+        String tueSessionId = initialSch1.get(1).get("id").asText();
+
+        // 3. Complete Monday (Topic A) via real check-in to establish immutable historical record
+        mockMvc.perform(post("/api/v1/sessions/{sessionId}/complete", monSessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "actualStartAt": "%s",
+                                  "actualEndAt": "%s",
+                                  "questionsDone": 20,
+                                  "questionsCorrect": 16,
+                                  "resultingTopicStatus": "EM_ANDAMENTO"
+                                }
+                                """.formatted(monStart, monEnd)))
+                .andExpect(status().isOk());
+
+        // Validation check: missing strategy returns 400 ProblemDetail
+        mockMvc.perform(post("/api/v1/sessions/{sessionId}/miss", tueSessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+        // 4. STRATEGY 1 — PUSH_QUEUE on Tuesday (Topic B, R1)
+        // Expected: Tue(B) closed as NAO_CONCLUIDO; Wed becomes B, Thu becomes C, Fri becomes A...
+        MvcResult pushRes = mockMvc.perform(post("/api/v1/sessions/{sessionId}/miss", tueSessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "strategy": "PUSH_QUEUE",
+                                  "referenceDate": "%s"
+                                }
+                                """.formatted(tue)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.strategyApplied", is("PUSH_QUEUE")))
+                .andExpect(jsonPath("$.affectedScheduleId", is(schedule1Id)))
+                .andExpect(jsonPath("$.executionLog.outcome", is("NAO_CONCLUIDO")))
+                .andExpect(jsonPath("$.executionLog.rescheduleStrategy", is("PUSH_QUEUE")))
+                .andExpect(jsonPath("$.executionLog.questionsDone", is(0)))
+                .andExpect(jsonPath("$.executionLog.questionsCorrect", is(0)))
+                .andExpect(jsonPath("$.executionLog.scheduledSessionId", is(tueSessionId)))
+                .andReturn();
+
+        JsonNode pushBody = objectMapper.readTree(pushRes.getResponse().getContentAsString());
+        JsonNode afterPushPending = pushBody.get("rescheduledSessions");
+        assertThat(afterPushPending.get(0).get("scheduledDate").asText()).isEqualTo(wed.toString());
+        assertThat(afterPushPending.get(0).get("topicId").asText()).isEqualTo(topicBId);
+        assertThat(afterPushPending.get(1).get("scheduledDate").asText()).isEqualTo(thu.toString());
+        assertThat(afterPushPending.get(1).get("topicId").asText()).isEqualTo(topicCId);
+        assertThat(afterPushPending.get(2).get("scheduledDate").asText()).isEqualTo(fri.toString());
+        assertThat(afterPushPending.get(2).get("topicId").asText()).isEqualTo(topicAId);
+
+        // 5. Protection 409 Conflict when calling /miss on an already closed session (both CONCLUIDO and NAO_CONCLUIDO)
+        mockMvc.perform(post("/api/v1/sessions/{sessionId}/miss", monSessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"strategy\": \"KEEP_AS_IS\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code", is("HISTORICAL_DATA_PROTECTED")));
+
+        mockMvc.perform(post("/api/v1/sessions/{sessionId}/miss", tueSessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"strategy\": \"KEEP_AS_IS\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code", is("HISTORICAL_DATA_PROTECTED")));
+
+        // 6. STRATEGY 2 — REABSORB_CIRCULAR on Wednesday (Topic B, R1)
+        // Current Round 1 has: Wed(B, PENDENTE) and Thu(C, PENDENTE). Round 2 starts on Fri(A), NextMon(B), NextTue(C).
+        // Expected: Thu(C) keeps EXACT same ID and date! Reabsorbed B goes to Fri (R1, isReabsorbed=true). Round 2 shifts to NextMon(A), NextTue(B), NextWed(C).
+        String wedSessionId = afterPushPending.get(0).get("id").asText();
+        String thuSessionIdBeforeReabsorb = afterPushPending.get(1).get("id").asText();
+
+        MvcResult reabsorbRes = mockMvc.perform(post("/api/v1/sessions/{sessionId}/miss", wedSessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "strategy": "REABSORB_CIRCULAR",
+                                  "referenceDate": "%s"
+                                }
+                                """.formatted(wed)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.strategyApplied", is("REABSORB_CIRCULAR")))
+                .andExpect(jsonPath("$.executionLog.outcome", is("NAO_CONCLUIDO")))
+                .andExpect(jsonPath("$.executionLog.rescheduleStrategy", is("REABSORB_CIRCULAR")))
+                .andReturn();
+
+        JsonNode afterReabsorbPending = objectMapper.readTree(reabsorbRes.getResponse().getContentAsString())
+                .get("rescheduledSessions");
+        // Thu(C) preserved with identical ID & date (zero domino effect in current round)
+        assertThat(afterReabsorbPending.get(0).get("id").asText()).isEqualTo(thuSessionIdBeforeReabsorb);
+        assertThat(afterReabsorbPending.get(0).get("scheduledDate").asText()).isEqualTo(thu.toString());
+        assertThat(afterReabsorbPending.get(0).get("topicId").asText()).isEqualTo(topicCId);
+        // Fri gets reabsorbed Topic B in Round 1
+        assertThat(afterReabsorbPending.get(1).get("scheduledDate").asText()).isEqualTo(fri.toString());
+        assertThat(afterReabsorbPending.get(1).get("topicId").asText()).isEqualTo(topicBId);
+        assertThat(afterReabsorbPending.get(1).get("cycleRound").asInt()).isEqualTo(1);
+        assertThat(afterReabsorbPending.get(1).get("isReabsorbed").asBoolean()).isTrue();
+        // Round 2 cleanly starts on NextMon(A), NextTue(B), NextWed(C)
+        assertThat(afterReabsorbPending.get(2).get("scheduledDate").asText()).isEqualTo(nextMon.toString());
+        assertThat(afterReabsorbPending.get(2).get("topicId").asText()).isEqualTo(topicAId);
+        assertThat(afterReabsorbPending.get(2).get("cycleRound").asInt()).isEqualTo(2);
+        assertThat(afterReabsorbPending.get(3).get("scheduledDate").asText()).isEqualTo(nextTue.toString());
+        assertThat(afterReabsorbPending.get(3).get("topicId").asText()).isEqualTo(topicBId);
+        assertThat(afterReabsorbPending.get(4).get("scheduledDate").asText()).isEqualTo(nextWed.toString());
+        assertThat(afterReabsorbPending.get(4).get("topicId").asText()).isEqualTo(topicCId);
+
+        // 7. STRATEGY 3 — KEEP_AS_IS on Thursday (Topic C)
+        // Expected: Thu(C) closed as NAO_CONCLUIDO, and Fri(reabsorbed B) + NextMon(A) remain 100% identical in ID and date!
+        String friReabsorbedIdBeforeKeep = afterReabsorbPending.get(1).get("id").asText();
+        String nextMonIdBeforeKeep = afterReabsorbPending.get(2).get("id").asText();
+
+        MvcResult keepRes = mockMvc.perform(post("/api/v1/sessions/{sessionId}/miss", thuSessionIdBeforeReabsorb)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "strategy": "KEEP_AS_IS",
+                                  "referenceDate": "%s"
+                                }
+                                """.formatted(thu)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.strategyApplied", is("KEEP_AS_IS")))
+                .andExpect(jsonPath("$.executionLog.outcome", is("NAO_CONCLUIDO")))
+                .andExpect(jsonPath("$.executionLog.rescheduleStrategy", is("KEEP_AS_IS")))
+                .andReturn();
+
+        JsonNode afterKeepPending = objectMapper.readTree(keepRes.getResponse().getContentAsString())
+                .get("rescheduledSessions");
+        assertThat(afterKeepPending.get(0).get("id").asText()).isEqualTo(friReabsorbedIdBeforeKeep);
+        assertThat(afterKeepPending.get(0).get("scheduledDate").asText()).isEqualTo(fri.toString());
+        assertThat(afterKeepPending.get(1).get("id").asText()).isEqualTo(nextMonIdBeforeKeep);
+        assertThat(afterKeepPending.get(1).get("scheduledDate").asText()).isEqualTo(nextMon.toString());
+
+        // 8. Verify 100% immutable history in PostgreSQL (1 CONCLUIDO + 3 NAO_CONCLUIDO = 4 append-only logs)
+        Integer totalLogs = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM study_execution_logs WHERE plan_id = ?",
+                Integer.class,
+                UUID.fromString(planId)
+        );
+        Integer completedLogs = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM study_execution_logs WHERE plan_id = ? AND outcome = 'CONCLUIDO' AND questions_done = 20 AND questions_correct = 16",
+                Integer.class,
+                UUID.fromString(planId)
+        );
+        Integer missedLogs = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM study_execution_logs WHERE plan_id = ? AND outcome = 'NAO_CONCLUIDO' AND questions_done = 0 AND questions_correct = 0",
+                Integer.class,
+                UUID.fromString(planId)
+        );
+        assertThat(totalLogs).isEqualTo(4);
+        assertThat(completedLogs).isEqualTo(1);
+        assertThat(missedLogs).isEqualTo(3);
+
+        // 9. Verify 100% isolation of Schedule 2 (every session keeps exact same id, topic, date, period, round, status)
+        JsonNode schedule2After = objectMapper.readTree(mockMvc.perform(get("/api/v1/sessions")
+                        .param("from", baseMonday.toString())
+                        .param("to", baseMonday.plusDays(14).toString())
+                        .param("scheduleId", schedule2Id))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+        assertThat(schedule2After.size()).isEqualTo(schedule2Before.size());
+        for (int i = 0; i < schedule2Before.size(); i++) {
+            JsonNode before = schedule2Before.get(i);
+            JsonNode after = schedule2After.get(i);
+            assertThat(after.get("id").asText()).isEqualTo(before.get("id").asText());
+            assertThat(after.get("topicId").asText()).isEqualTo(before.get("topicId").asText());
+            assertThat(after.get("scheduledDate").asText()).isEqualTo(before.get("scheduledDate").asText());
+            assertThat(after.get("plannedStartAt").asText()).isEqualTo(before.get("plannedStartAt").asText());
+            assertThat(after.get("plannedEndAt").asText()).isEqualTo(before.get("plannedEndAt").asText());
+            assertThat(after.get("cycleRound").asInt()).isEqualTo(before.get("cycleRound").asInt());
+            assertThat(after.get("status").asText()).isEqualTo(before.get("status").asText());
+        }
+    }
 }

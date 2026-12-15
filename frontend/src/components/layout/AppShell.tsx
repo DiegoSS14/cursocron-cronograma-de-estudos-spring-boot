@@ -32,6 +32,13 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-canvas text-on-canvas">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-primary focus:text-primary-foreground focus:text-sm focus:font-medium focus:shadow-elevated"
+      >
+        Pular para o conteúdo principal
+      </a>
+
       {/* Desktop Persistent Left Sidebar (240px) */}
       <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-surface border-r border-outline p-4 justify-between">
         <div className="flex flex-col gap-6">
@@ -53,8 +60,9 @@ export function AppShell({ children }: AppShellProps) {
             <button
               type="button"
               onClick={toggleTheme}
+              aria-pressed={dark}
               aria-label="Alternar tema claro e escuro"
-              className="w-8 h-8 rounded flex items-center justify-center text-muted hover:text-on-surface hover:bg-surface-subtle transition-colors duration-100"
+              className="w-8 h-8 rounded flex items-center justify-center text-muted hover:text-on-surface hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-100"
             >
               {dark ? (
                 <SunIcon className="w-4 h-4" aria-hidden="true" />
@@ -74,7 +82,7 @@ export function AppShell({ children }: AppShellProps) {
                   key={href}
                   href={href}
                   aria-current={isActive ? "page" : undefined}
-                  className={`flex items-center gap-3 px-3 py-2 rounded-full text-sm font-medium transition-colors duration-100 ${
+                  className={`flex items-center gap-3 px-3 py-2 rounded-full text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-100 ${
                     isActive
                       ? "bg-primary-container text-primary-on-container"
                       : "text-on-surface-subtle hover:bg-surface-subtle hover:text-on-surface"
@@ -118,8 +126,9 @@ export function AppShell({ children }: AppShellProps) {
         <button
           type="button"
           onClick={toggleTheme}
+          aria-pressed={dark}
           aria-label="Alternar tema claro e escuro"
-          className="w-9 h-9 rounded-full flex items-center justify-center text-muted hover:text-on-surface hover:bg-surface-subtle transition-colors duration-100"
+          className="w-9 h-9 rounded-full flex items-center justify-center text-muted hover:text-on-surface hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-100"
         >
           {dark ? (
             <SunIcon className="w-4 h-4" aria-hidden="true" />
@@ -130,7 +139,7 @@ export function AppShell({ children }: AppShellProps) {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 min-w-0 pb-24 lg:pb-8">
+      <main id="main-content" className="flex-1 min-w-0 pb-24 lg:pb-8">
         <div className="max-w-[1200px] mx-auto px-4 lg:px-8 py-6 lg:py-8">
           {children}
         </div>

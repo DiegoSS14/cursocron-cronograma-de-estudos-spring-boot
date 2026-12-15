@@ -1,8 +1,12 @@
 package com.cursocron.interfaces.rest;
 
+import com.cursocron.application.usecase.SessionExecutionService;
+import com.cursocron.application.usecase.SessionExecutionService.PunctualCheckInCommand;
 import com.cursocron.application.usecase.StudyTopicManagementService;
 import com.cursocron.interfaces.rest.dto.ArchiveTopicRequest;
+import com.cursocron.interfaces.rest.dto.CheckInResultResponse;
 import com.cursocron.interfaces.rest.dto.CreateTopicRequest;
+import com.cursocron.interfaces.rest.dto.PunctualCheckInRequest;
 import com.cursocron.interfaces.rest.dto.ReorderTopicsRequest;
 import com.cursocron.interfaces.rest.dto.StudyTopicResponse;
 import com.cursocron.interfaces.rest.dto.UpdateTopicRequest;
@@ -17,9 +21,14 @@ import java.util.UUID;
 public class TopicController {
 
     private final StudyTopicManagementService topicService;
+    private final SessionExecutionService sessionExecutionService;
 
-    public TopicController(StudyTopicManagementService topicService) {
+    public TopicController(
+            StudyTopicManagementService topicService,
+            SessionExecutionService sessionExecutionService
+    ) {
         this.topicService = topicService;
+        this.sessionExecutionService = sessionExecutionService;
     }
 
     @PostMapping("/plans/{planId}/topics")
@@ -82,6 +91,22 @@ public class TopicController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeTopic(@PathVariable UUID topicId) {
         topicService.deleteTopic(topicId);
+    }
+
+    @PostMapping("/topics/{topicId}/punctual-check-ins")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CheckInResultResponse recordPunctualCheckIn(
+            @PathVariable UUID topicId,
+            @Valid @RequestBody PunctualCheckInRequest req
+    ) {
+        PunctualCheckInCommand cmd = new PunctualCheckInCommand(
+                req.actualStartAt(),
+                req.actualEndAt(),
+                req.questionsDone(),
+                req.questionsCorrect(),
+                req.resultingTopicStatus()
+        );
+        return CheckInResultResponse.from(sessionExecutionService.recordPunctualStudy(topicId, cmd));
     }
 }
 

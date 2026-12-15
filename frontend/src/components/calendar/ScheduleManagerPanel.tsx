@@ -208,6 +208,18 @@ export function ScheduleManagerPanel({
     });
   }, [slotsPerDay]);
 
+  // Close create/edit modal with Escape
+  useEffect(() => {
+    if (!dialogOpen) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !submitting) {
+        setDialogOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dialogOpen, submitting]);
+
   async function openCreateModal() {
     const defaultPlan = activePlans[0] ?? plans[0];
     setDialogMode("create");
@@ -819,15 +831,21 @@ export function ScheduleManagerPanel({
                 <span className="text-xs font-medium text-on-surface-subtle">
                   Dias disponíveis da semana
                 </span>
-                <div className="flex flex-wrap gap-1.5">
+                <div
+                  role="group"
+                  aria-label="Dias disponíveis da semana"
+                  className="flex flex-wrap gap-1.5"
+                >
                   {DAYS_OF_WEEK.map((d) => {
                     const checked = availableDaysOfWeek.includes(d.id);
                     return (
                       <button
                         key={d.id}
                         type="button"
+                        aria-pressed={checked}
+                        aria-label={d.label}
                         onClick={() => toggleDay(d.id)}
-                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                           checked
                             ? "bg-primary text-primary-foreground"
                             : "border border-outline bg-surface text-muted hover:bg-surface-subtle"
@@ -876,6 +894,7 @@ export function ScheduleManagerPanel({
                       </span>
                       <input
                         type="time"
+                        aria-label={`Hora de início do slot ${idx + 1}`}
                         value={w.startTime}
                         onChange={(e) =>
                           updateSlotWindow(idx, { startTime: e.target.value })
@@ -886,6 +905,7 @@ export function ScheduleManagerPanel({
                       <span className="text-xs text-muted">até</span>
                       <input
                         type="time"
+                        aria-label={`Hora de fim do slot ${idx + 1}`}
                         value={w.endTime}
                         onChange={(e) =>
                           updateSlotWindow(idx, { endTime: e.target.value })
@@ -915,7 +935,7 @@ export function ScheduleManagerPanel({
               <div className="flex flex-col gap-2.5 rounded-xl border border-outline p-3.5">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-xs font-semibold text-on-surface">
+                    <h3 className="text-xs font-semibold text-on-surface tabular-nums">
                       Ordem da Fila Circular ({cycleTopicIds.length} slot(s))
                     </h3>
                     <p className="text-[11px] text-muted">
@@ -1067,11 +1087,13 @@ export function ScheduleManagerPanel({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                   <input
                     type="date"
+                    aria-label="Data da exceção de calendário"
                     value={newExDate}
                     onChange={(e) => setNewExDate(e.target.value)}
                     className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface tabular-nums sm:col-span-3"
                   />
                   <select
+                    aria-label="Tipo de exceção de calendário"
                     value={newExType}
                     onChange={(e) =>
                       setNewExType(e.target.value as CalendarExceptionType)
@@ -1083,6 +1105,7 @@ export function ScheduleManagerPanel({
                   </select>
                   <input
                     type="text"
+                    aria-label="Motivo da exceção de calendário"
                     value={newExReason}
                     onChange={(e) => setNewExReason(e.target.value)}
                     placeholder="Motivo opcional (ex.: Feriado)"

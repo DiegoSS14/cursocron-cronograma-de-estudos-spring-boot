@@ -5,6 +5,7 @@ import com.cursocron.application.port.ScheduledSessionRepositoryPort;
 import com.cursocron.application.port.StudyExecutionLogRepositoryPort;
 import com.cursocron.application.port.StudyExecutionLogRepositoryPort.TopicQuestionAggregate;
 import com.cursocron.application.port.StudyTopicRepositoryPort;
+import com.cursocron.application.usecase.CyclicScheduleManagementService.ScheduledSessionView;
 import com.cursocron.application.usecase.StudyPlanManagementService.TopicWithMetricsView;
 import com.cursocron.domain.exception.DomainValidationException;
 import com.cursocron.domain.exception.HistoricalDataProtectedException;
@@ -14,21 +15,36 @@ import com.cursocron.domain.model.CyclicSchedule;
 import com.cursocron.domain.model.ExecutionOutcome;
 import com.cursocron.domain.model.ExecutionSource;
 import com.cursocron.domain.model.KpiScope;
+import com.cursocron.domain.model.RescheduleStrategy;
 import com.cursocron.domain.model.ScheduledSession;
+import com.cursocron.domain.model.SessionStatus;
 import com.cursocron.domain.model.StudyExecutionLog;
 import com.cursocron.domain.model.StudyTopic;
 import com.cursocron.domain.model.TopicStatus;
+import com.cursocron.domain.schedule.CyclicScheduleEngine;
+import com.cursocron.domain.schedule.RescheduleOutcome;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 
 @Service
 public class SessionExecutionService {
 
     public record CompleteSessionCommand(
+            OffsetDateTime actualStartAt,
+            OffsetDateTime actualEndAt,
+            int questionsDone,
+            int questionsCorrect,
+            TopicStatus resultingTopicStatus
+    ) {}
+
+    public record PunctualCheckInCommand(
             OffsetDateTime actualStartAt,
             OffsetDateTime actualEndAt,
             int questionsDone,
@@ -43,12 +59,25 @@ public class SessionExecutionService {
             ParetoKpiSnapshot consolidatedKpis
     ) {}
 
+    public record MissSessionCommand(
+            RescheduleStrategy strategy,
+            LocalDate referenceDate
+    ) {}
+
+    public record MissSessionResultView(
+            StudyExecutionLog executionLog,
+            RescheduleStrategy strategyApplied,
+            UUID affectedScheduleId,
+            List<ScheduledSessionView> rescheduledSessions
+    ) {}
+
     private final ScheduledSessionRepositoryPort sessionRepository;
     private final CyclicScheduleRepositoryPort scheduleRepository;
     private final StudyTopicRepositoryPort topicRepository;
     private final StudyExecutionLogRepositoryPort executionLogRepository;
     private final PlanKpiQueryService planKpiQueryService;
     private final CyclicScheduleManagementService scheduleManagementService;
+    private final CyclicScheduleEngine scheduleEngine;
     private final Clock clock;
 
     public SessionExecutionService(
@@ -58,6 +87,7 @@ public class SessionExecutionService {
             StudyExecutionLogRepositoryPort executionLogRepository,
             PlanKpiQueryService planKpiQueryService,
             CyclicScheduleManagementService scheduleManagementService,
+            CyclicScheduleEngine scheduleEngine,
             Clock clock
     ) {
         this.sessionRepository = sessionRepository;
@@ -66,6 +96,7 @@ public class SessionExecutionService {
         this.executionLogRepository = executionLogRepository;
         this.planKpiQueryService = planKpiQueryService;
         this.scheduleManagementService = scheduleManagementService;
+        this.scheduleEngine = scheduleEngine;
         this.clock = clock;
     }
 
@@ -162,46 +193,215 @@ public class SessionExecutionService {
         return new CheckInResultView(savedLog, updatedTopicView, principalKpis, consolidatedKpis);
     }
 
+    @Transactional
+    public MissSessionResultView missSession(UUID sessionId, MissSessionCommand cmd) {
+        if (cmd == null || cmd.strategy() == null) {
+            throw new DomainValidationException(
+                    "strategy",
+                    "Estratégia de reagendamento é obrigatória (PUSH_QUEUE, REABSORB_CIRCULAR ou KEEP_AS_IS)."
+            );
+        }
+
+        ScheduledSession existingSession = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Sessão agendada não encontrada: " + sessionId));
+
+        if (existingSession.isTerminal() || executionLogRepository.existsByScheduledSessionId(sessionId)) {
+            throw new HistoricalDataProtectedException(
+                    "Sessão já encerrada (" + existingSession.status() + ") não pode ser marcada como não concluída novamente."
+            );
+        }
+
+        CyclicSchedule schedule = scheduleRepository.findById(existingSession.scheduleId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Cronograma cíclico da sessão não encontrado: " + existingSession.scheduleId()
+                ));
+
+        List<StudyTopic> planTopics = topicRepository.findByPlanId(existingSession.planId());
+        List<ScheduledSession> scheduleSessions = sessionRepository.findByScheduleId(schedule.id());
+
+        LocalDate effectiveReferenceDate = cmd.referenceDate() != null
+                ? cmd.referenceDate()
+                : LocalDate.now(clock.withZone(schedule.timezone()));
+        OffsetDateTime now = OffsetDateTime.now(clock);
+
+        RescheduleOutcome outcome = scheduleEngine.applyMissedSessionStrategy(
+                schedule,
+                planTopics,
+                scheduleSessions,
+                sessionId,
+                cmd.strategy(),
+                effectiveReferenceDate,
+                now
+        );
+
+        // 1. Update target session to NAO_CONCLUIDO (immutable terminal state)
+        sessionRepository.save(outcome.closedSession());
+
+        // 2. Append immutable execution log entry
+        StudyExecutionLog savedLog = executionLogRepository.append(outcome.immutableLogEntry());
+
+        // 3. Replace ONLY future PENDENTE sessions of the affected schedule (never touches history or other schedules)
+        if (!outcome.sessionsToRemove().isEmpty()) {
+            sessionRepository.deletePendingByScheduleIdAndIds(schedule.id(), outcome.sessionsToRemove());
+        }
+        if (!outcome.sessionsToCreateOrUpdate().isEmpty()) {
+            sessionRepository.saveAll(outcome.sessionsToCreateOrUpdate());
+        }
+
+        // 4. Reload remaining PENDENTE sessions of the affected schedule in chronological order
+        List<ScheduledSession> remainingPending = sessionRepository.findByScheduleId(schedule.id()).stream()
+                .filter(s -> s.status() == SessionStatus.PENDENTE)
+                .sorted(Comparator.comparing(ScheduledSession::plannedStartAt)
+                        .thenComparingInt(ScheduledSession::slotIndex)
+                        .thenComparing(ScheduledSession::id))
+                .toList();
+
+        List<ScheduledSessionView> enrichedPending =
+                scheduleManagementService.enrichSessionsWithConflicts(remainingPending);
+
+        return new MissSessionResultView(
+                savedLog,
+                cmd.strategy(),
+                schedule.id(),
+                enrichedPending
+        );
+    }
+
+    @Transactional
+    public CheckInResultView recordPunctualStudy(UUID topicId, PunctualCheckInCommand cmd) {
+        if (cmd == null) {
+            throw new DomainValidationException("request", "Dados da consulta pontual são obrigatórios.");
+        }
+
+        validateCheckInFields(
+                cmd.actualStartAt(),
+                cmd.actualEndAt(),
+                cmd.questionsDone(),
+                cmd.questionsCorrect(),
+                cmd.resultingTopicStatus()
+        );
+
+        StudyTopic existingTopic = topicRepository.findById(topicId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tópico não encontrado: " + topicId));
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+
+        // 1. Append immutable execution log with PUNCTUAL_STUDY source and topic snapshots
+        StudyExecutionLog executionLog = new StudyExecutionLog(
+                UUID.randomUUID(),
+                existingTopic.planId(),
+                null,
+                null,
+                existingTopic.id(),
+                existingTopic.subject(),
+                existingTopic.title(),
+                existingTopic.block(),
+                null,
+                ExecutionSource.PUNCTUAL_STUDY,
+                null,
+                null,
+                cmd.actualStartAt(),
+                cmd.actualEndAt(),
+                now,
+                ExecutionOutcome.CONCLUIDO,
+                cmd.questionsDone(),
+                cmd.questionsCorrect(),
+                null,
+                cmd.resultingTopicStatus()
+        );
+        StudyExecutionLog savedLog = executionLogRepository.append(executionLog);
+
+        // 2. Update topic status (e.g., NAO_INICIADO -> EM_ANDAMENTO or -> DOMINADO)
+        boolean wasEligible = existingTopic.isEligibleForCycleProjection();
+        StudyTopic updatedTopic = existingTopic.status() != cmd.resultingTopicStatus()
+                ? topicRepository.save(existingTopic.withStatus(cmd.resultingTopicStatus(), now))
+                : existingTopic;
+
+        // 3. Reproject active schedules if topic eligibility changed (e.g. became DOMINADO -> FR-008)
+        if (wasEligible != updatedTopic.isEligibleForCycleProjection()) {
+            scheduleManagementService.reprojectActiveSchedulesForTopic(
+                    updatedTopic.planId(),
+                    updatedTopic.id()
+            );
+        }
+
+        // 4. Derive updated topic metrics & deterministic KPIs (PRINCIPAL isolated vs. CONSOLIDADO)
+        TopicQuestionAggregate topicAggregate = executionLogRepository.aggregateByTopicId(updatedTopic.id());
+        int topicDone = topicAggregate.questionsDone();
+        int topicCorrect = topicAggregate.questionsCorrect();
+        TopicWithMetricsView updatedTopicView = new TopicWithMetricsView(
+                updatedTopic,
+                topicDone,
+                topicCorrect,
+                planKpiQueryService.calculateTopicAccuracy(topicDone, topicCorrect),
+                topicDone > 0,
+                topicAggregate.hasExecutionHistory()
+        );
+
+        ParetoKpiSnapshot principalKpis =
+                planKpiQueryService.calculatePlanKpis(updatedTopic.planId(), KpiScope.PRINCIPAL);
+        ParetoKpiSnapshot consolidatedKpis =
+                planKpiQueryService.calculatePlanKpis(updatedTopic.planId(), KpiScope.CONSOLIDADO);
+
+        return new CheckInResultView(savedLog, updatedTopicView, principalKpis, consolidatedKpis);
+    }
+
     private void validateCompleteCommand(CompleteSessionCommand cmd) {
-        if (cmd.actualStartAt() == null) {
+        validateCheckInFields(
+                cmd.actualStartAt(),
+                cmd.actualEndAt(),
+                cmd.questionsDone(),
+                cmd.questionsCorrect(),
+                cmd.resultingTopicStatus()
+        );
+    }
+
+    private void validateCheckInFields(
+            OffsetDateTime actualStartAt,
+            OffsetDateTime actualEndAt,
+            int questionsDone,
+            int questionsCorrect,
+            TopicStatus resultingTopicStatus
+    ) {
+        if (actualStartAt == null) {
             throw new DomainValidationException(
                     "actualStartAt",
                     "Data/hora efetiva de início é obrigatória."
             );
         }
-        if (cmd.actualEndAt() == null) {
+        if (actualEndAt == null) {
             throw new DomainValidationException(
                     "actualEndAt",
                     "Data/hora efetiva de fim é obrigatória."
             );
         }
-        if (!cmd.actualEndAt().isAfter(cmd.actualStartAt())) {
+        if (!actualEndAt.isAfter(actualStartAt)) {
             throw new DomainValidationException(
                     "actualEndAt",
                     "Data/hora efetiva de fim deve ser posterior à data/hora efetiva de início."
             );
         }
-        if (cmd.questionsDone() < 0) {
+        if (questionsDone < 0) {
             throw new DomainValidationException(
                     "questionsDone",
                     "Questões realizadas deve ser maior ou igual a zero."
             );
         }
-        if (cmd.questionsCorrect() < 0) {
+        if (questionsCorrect < 0) {
             throw new DomainValidationException(
                     "questionsCorrect",
                     "Quantidade de acertos deve ser maior ou igual a zero."
             );
         }
-        if (cmd.questionsCorrect() > cmd.questionsDone()) {
+        if (questionsCorrect > questionsDone) {
             throw new DomainValidationException(
                     "questionsCorrect",
                     "Quantidade de acertos não pode exceder questões realizadas."
             );
         }
-        if (cmd.resultingTopicStatus() == null
-                || (cmd.resultingTopicStatus() != TopicStatus.EM_ANDAMENTO
-                && cmd.resultingTopicStatus() != TopicStatus.DOMINADO)) {
+        if (resultingTopicStatus == null
+                || (resultingTopicStatus != TopicStatus.EM_ANDAMENTO
+                && resultingTopicStatus != TopicStatus.DOMINADO)) {
             throw new DomainValidationException(
                     "resultingTopicStatus",
                     "Status resultante do tópico no check-in concluído deve ser EM_ANDAMENTO ou DOMINADO."

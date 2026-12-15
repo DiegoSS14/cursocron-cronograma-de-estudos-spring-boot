@@ -3,8 +3,11 @@ package com.cursocron.interfaces.rest;
 import com.cursocron.application.usecase.CyclicScheduleManagementService;
 import com.cursocron.application.usecase.SessionExecutionService;
 import com.cursocron.application.usecase.SessionExecutionService.CompleteSessionCommand;
+import com.cursocron.application.usecase.SessionExecutionService.MissSessionCommand;
 import com.cursocron.interfaces.rest.dto.CheckInResultResponse;
 import com.cursocron.interfaces.rest.dto.CompleteSessionRequest;
+import com.cursocron.interfaces.rest.dto.MissSessionRequest;
+import com.cursocron.interfaces.rest.dto.MissSessionResultResponse;
 import com.cursocron.interfaces.rest.dto.ScheduledSessionResponse;
 import com.cursocron.interfaces.rest.dto.UpdateSessionPeriodRequest;
 import jakarta.validation.Valid;
@@ -74,6 +77,15 @@ public class SessionController {
                 req.resultingTopicStatus()
         );
         return CheckInResultResponse.from(sessionExecutionService.completeSession(sessionId, cmd));
+    }
+
+    @PostMapping("/{sessionId}/miss")
+    public MissSessionResultResponse missSession(
+            @PathVariable UUID sessionId,
+            @Valid @RequestBody MissSessionRequest req
+    ) {
+        MissSessionCommand cmd = new MissSessionCommand(req.strategy(), req.referenceDate());
+        return MissSessionResultResponse.from(sessionExecutionService.missSession(sessionId, cmd));
     }
 }
 

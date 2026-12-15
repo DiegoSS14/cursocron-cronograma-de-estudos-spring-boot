@@ -1,13 +1,16 @@
 package com.cursocron.application.usecase;
 
 import com.cursocron.application.port.StudyExecutionLogRepositoryPort;
+import com.cursocron.application.port.StudyExecutionLogRepositoryPort.ExecutionLogPage;
 import com.cursocron.application.port.StudyExecutionLogRepositoryPort.TopicQuestionAggregate;
 import com.cursocron.application.port.StudyPlanRepositoryPort;
 import com.cursocron.application.port.StudyTopicRepositoryPort;
+import com.cursocron.domain.exception.DomainValidationException;
 import com.cursocron.domain.exception.ResourceNotFoundException;
 import com.cursocron.domain.kpi.ParetoKpiCalculator;
 import com.cursocron.domain.kpi.ParetoKpiSnapshot;
 import com.cursocron.domain.kpi.TopicMetricsInput;
+import com.cursocron.domain.model.ExecutionOutcome;
 import com.cursocron.domain.model.KpiScope;
 import com.cursocron.domain.model.StudyTopic;
 import org.springframework.stereotype.Service;
@@ -77,6 +80,27 @@ public class PlanKpiQueryService {
 
     public BigDecimal calculateTopicAccuracy(int questionsDone, int questionsCorrect) {
         return kpiCalculator.calculateTopicAccuracy(questionsDone, questionsCorrect);
+    }
+
+    @Transactional(readOnly = true)
+    public ExecutionLogPage findPlanHistory(
+            UUID planId,
+            UUID topicId,
+            UUID scheduleId,
+            ExecutionOutcome outcome,
+            int page,
+            int size
+    ) {
+        if (!planRepository.existsById(planId)) {
+            throw new ResourceNotFoundException("Plano de estudos não encontrado: " + planId);
+        }
+        if (page < 0) {
+            throw new DomainValidationException("page", "O índice da página deve ser maior ou igual a zero.");
+        }
+        if (size < 1 || size > 100) {
+            throw new DomainValidationException("size", "O tamanho da página deve estar entre 1 e 100.");
+        }
+        return executionLogRepository.findByPlanIdFiltered(planId, topicId, scheduleId, outcome, page, size);
     }
 }
 

@@ -219,11 +219,39 @@ export interface CompleteSessionRequest {
   resultingTopicStatus: "EM_ANDAMENTO" | "DOMINADO";
 }
 
+export interface PunctualCheckInRequest {
+  actualStartAt: string;
+  actualEndAt: string;
+  questionsDone: number;
+  questionsCorrect: number;
+  resultingTopicStatus: "EM_ANDAMENTO" | "DOMINADO";
+}
+
+export interface ExecutionLogPageResponse {
+  items: ExecutionLogResponse[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
 export interface CheckInResultResponse {
   executionLog: ExecutionLogResponse;
   updatedTopic: StudyTopicResponse;
   principalKpis: PlanKpisResponse;
   consolidatedKpis: PlanKpisResponse;
+}
+
+export interface MissSessionRequest {
+  strategy: RescheduleStrategy;
+  referenceDate?: string;
+}
+
+export interface MissSessionResultResponse {
+  executionLog: ExecutionLogResponse;
+  strategyApplied: RescheduleStrategy;
+  affectedScheduleId: string;
+  rescheduledSessions: ScheduledSessionResponse[];
 }
 
 export interface ExecutionLogResponse {

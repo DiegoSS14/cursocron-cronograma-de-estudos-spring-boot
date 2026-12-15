@@ -1,5 +1,6 @@
 package com.cursocron.integration;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,5 +30,21 @@ public abstract class AbstractPostgresIntegrationTest {
 
     @Autowired
     protected JdbcTemplate jdbcTemplate;
+
+    @BeforeEach
+    void cleanDatabaseStateBetweenTests() {
+        jdbcTemplate.execute("""
+                TRUNCATE TABLE
+                    study_execution_logs,
+                    scheduled_sessions,
+                    schedule_calendar_exceptions,
+                    schedule_slot_windows,
+                    schedule_cycle_slots,
+                    cyclic_schedules,
+                    study_topics,
+                    study_plans
+                RESTART IDENTITY CASCADE
+                """);
+    }
 }
 

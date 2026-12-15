@@ -1,0 +1,300 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  BookmarkX,
+  CalendarClock,
+  FastForward,
+  RefreshCw,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import type {
+  RescheduleStrategy,
+  ScheduledSessionResponse,
+} from "@/lib/api/types";
+import { formatDatePtBr, formatTimeRange } from "@/lib/date/formatters";
+import { missSessionRequestSchema } from "@/lib/validation/executionSchemas";
+
+export interface MissedSessionModalProps {
+  open: boolean;
+  session: ScheduledSessionResponse | null;
+  timezone?: string;
+  submitting: boolean;
+  serverError: string | null;
+  onClose: () => void;
+  onConfirm: (sessionId: string, strategy: RescheduleStrategy) => Promise<void>;
+}
+
+interface StrategyOption {
+  value: RescheduleStrategy;
+  title: string;
+  description: string;
+  recommended?: boolean;
+  icon: typeof FastForward;
+}
+
+const STRATEGY_OPTIONS: StrategyOption[] = [
+  {
+    value: "PUSH_QUEUE",
+    title: "Empurrar fila (+1 dia)",
+    description:
+      "Move a sessão pendente para o próximo dia/horário disponível deste cronograma e desloca toda a previsão futura pendente em cascata, pulando dias de folga.",
+    icon: FastForward,
+  },
+  {
+    value: "REABSORB_CIRCULAR",
+    title: "Reabsorver no ciclo (Fila Circular)",
+    description:
+      "Registra esta sessão como não concluída e reinsere o tópico no próximo slot livre ou ao final da volta atual, mantendo intactas as datas já atribuídas na volta corrente.",
+    recommended: true,
+    icon: RefreshCw,
+  },
+  {
+    value: "KEEP_AS_IS",
+    title: "Manter como está",
+    description:
+      'Registra esta sessão como "Não concluído" no histórico imutável e mantém toda a agenda futura completamente intacta.',
+    icon: BookmarkX,
+  },
+];
+
+export function MissedSessionModal({
+  open,
+  session,
+  timezone,
+  submitting,
+  serverError,
+  onClose,
+  onConfirm,
+}: MissedSessionModalProps) {
+  const [selectedStrategy, setSelectedStrategy] =
+    useState<RescheduleStrategy | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setSelectedStrategy(null);
+      setValidationError(null);
+    }
+  }, [open, session?.id]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !submitting) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, submitting, onClose]);
+
+  if (!open || !session) {
+    return null;
+  }
+
+  const timeRange = formatTimeRange(
+    session.plannedStartAt,
+    session.plannedEndAt,
+    timezone
+  );
+
+  function handleSelectStrategy(strategy: RescheduleStrategy) {
+    setSelectedStrategy(strategy);
+    setValidationError(null);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!session) return;
+
+    const parsed = missSessionRequestSchema.safeParse({
+      strategy: selectedStrategy,
+    });
+    if (!parsed.success) {
+      setValidationError(
+        parsed.error.issues[0]?.message ??
+          "Selecione uma das 3 estratégias antes de confirmar."
+      );
+      return;
+    }
+
+    await onConfirm(session.id, parsed.data.strategy);
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="missed-session-modal-title"
+    >
+      <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl border border-outline bg-surface p-5 sm:p-6 shadow-elevated sm:rounded-2xl flex flex-col gap-5">
+        {/* Mobile Sheet Drag Handle */}
+        <div
+          className="mx-auto h-1.5 w-12 rounded-full bg-outline-strong sm:hidden"
+          aria-hidden="true"
+        />
+
+        {/* Header (Modal B: Reagendamento de Ciclo) */}
+        <header className="flex items-start justify-between gap-3 border-b border-outline pb-4">
+          <div className="flex flex-col gap-1 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-warning-on-container">
+              <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Reagendamento de Ciclo · {session.scheduleName}</span>
+            </span>
+            <h2
+              id="missed-session-modal-title"
+              className="text-lg font-semibold text-on-surface leading-snug"
+            >
+              Dia Não Concluído — Como deseja ajustar o ciclo?
+            </h2>
+            <p className="text-sm text-muted">
+              <span className="font-medium text-on-surface-subtle">
+                {session.subject} — {session.topicTitle}
+              </span>{" "}
+              <span className="font-mono text-xs tabular-nums">
+                ({formatDatePtBr(session.scheduledDate, timezone)} ·{" "}
+                {timeRange.label})
+              </span>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={submitting}
+            aria-label="Fechar"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-on-surface hover:bg-surface-subtle transition-colors shrink-0 disabled:opacity-50"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </header>
+
+        <form
+          onSubmit={handleSubmit}
+          className="flex flex-col gap-4"
+          noValidate
+        >
+          <fieldset className="flex flex-col gap-3">
+            <legend className="sr-only">
+              Escolha a estratégia determinística de ajuste do ciclo
+            </legend>
+
+            {STRATEGY_OPTIONS.map((option) => {
+              const isSelected = selectedStrategy === option.value;
+              const Icon = option.icon;
+
+              return (
+                <label
+                  key={option.value}
+                  data-testid={`strategy-option-${option.value}`}
+                  className={`flex items-start gap-3 p-4 rounded-xl cursor-pointer transition-colors duration-100 ${
+                    isSelected
+                      ? "border-2 border-primary bg-primary-container"
+                      : "border border-outline bg-surface hover:border-primary/70 hover:bg-surface-subtle/40"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="reschedule-strategy"
+                    value={option.value}
+                    checked={isSelected}
+                    onChange={() => handleSelectStrategy(option.value)}
+                    disabled={submitting}
+                    className="mt-1 h-4 w-4 text-primary border-outline-strong focus:ring-primary shrink-0"
+                  />
+                  <div className="flex flex-col gap-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isSelected
+                            ? "text-primary-on-container"
+                            : "text-primary"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className={`text-sm sm:text-base font-semibold leading-snug ${
+                          isSelected
+                            ? "text-primary-on-container"
+                            : "text-on-surface"
+                        }`}
+                      >
+                        {option.title}
+                      </span>
+                      {option.recommended ? (
+                        <span className="px-2 py-0.5 rounded-full bg-primary text-primary-foreground text-[11px] font-semibold">
+                          Recomendado
+                        </span>
+                      ) : null}
+                    </div>
+                    <p
+                      className={`text-xs sm:text-sm leading-relaxed ${
+                        isSelected
+                          ? "text-primary-on-container/90"
+                          : "text-muted"
+                      }`}
+                    >
+                      {option.description}
+                    </p>
+                  </div>
+                </label>
+              );
+            })}
+          </fieldset>
+
+          {/* Historical Immutability Guarantee Banner */}
+          <div className="rounded-lg border border-outline bg-surface-subtle px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-on-surface-subtle">
+            <ShieldCheck
+              className="w-4 h-4 text-success shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <span>
+              <strong>Histórico imutável preservado:</strong> sessões passadas
+              já registradas e os demais cronogramas ativos nunca são alterados
+              ou apagados.
+            </span>
+          </div>
+
+          {/* Inline Validation / Server Error Alert */}
+          {validationError || serverError ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-error/30 bg-error-container px-3 py-2.5 text-xs text-error-on-container"
+            >
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
+              <span>{validationError || serverError}</span>
+            </div>
+          ) : null}
+
+          {/* Footer Actions */}
+          <footer className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 pt-3 border-t border-outline">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="w-full sm:w-auto px-4 py-2.5 rounded-lg border border-outline bg-surface text-on-surface text-sm font-medium hover:bg-surface-subtle transition-colors disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || !selectedStrategy}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span>
+                {submitting ? "Aplicando..." : "Confirmar Reagendamento"}
+              </span>
+            </button>
+          </footer>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -736,6 +736,40 @@ public class CyclicScheduleManagementService {
         return new ScheduleDetailView(schedule, planTitle, activeSlotsCount, slotDetails);
     }
 
+    List<ScheduledSessionView> enrichSessionsWithConflicts(List<ScheduledSession> sessions) {
+        if (sessions == null || sessions.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, CyclicSchedule> schedulesById = new HashMap<>();
+        for (CyclicSchedule s : scheduleRepository.findAll(null, null)) {
+            schedulesById.put(s.id(), s);
+        }
+
+        OffsetDateTime minStart = sessions.stream()
+                .map(ScheduledSession::plannedStartAt)
+                .min(Comparator.naturalOrder())
+                .orElseThrow();
+        OffsetDateTime maxEnd = sessions.stream()
+                .map(ScheduledSession::plannedEndAt)
+                .max(Comparator.naturalOrder())
+                .orElseThrow();
+
+        Map<UUID, ScheduledSession> conflictCandidates = new HashMap<>();
+        for (ScheduledSession s : sessions) {
+            conflictCandidates.put(s.id(), s);
+        }
+        for (ScheduledSession overlapping : sessionRepository.findOverlappingWindow(minStart, maxEnd)) {
+            CyclicSchedule sch = schedulesById.get(overlapping.scheduleId());
+            if (sch != null && (sch.status() == ScheduleStatus.ATIVO || overlapping.isTerminal())) {
+                conflictCandidates.putIfAbsent(overlapping.id(), overlapping);
+            }
+        }
+
+        Map<UUID, List<UUID>> conflictsBySessionId =
+                scheduleEngine.detectTimeConflicts(new ArrayList<>(conflictCandidates.values()));
+        return enrichSessions(sessions, schedulesById, conflictsBySessionId);
+    }
+
     List<ScheduledSessionView> enrichSessions(
             List<ScheduledSession> sessions,
             Map<UUID, CyclicSchedule> schedulesById,

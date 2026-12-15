@@ -38,6 +38,17 @@ export function PlanFormDialog({
     }
   }, [open, initialValues]);
 
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !submitting) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, submitting, onClose]);
+
   if (!open) return null;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -133,7 +144,10 @@ export function PlanFormDialog({
           </div>
 
           {serverError && (
-            <div className="p-3 rounded bg-error-container text-error-on-container text-xs">
+            <div
+              role="alert"
+              className="p-3 rounded bg-error-container text-error-on-container text-xs"
+            >
               {serverError}
             </div>
           )}

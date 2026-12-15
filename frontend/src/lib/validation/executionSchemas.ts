@@ -59,3 +59,29 @@ export const completeSessionFormSchema = z
 export type CompleteSessionFormValues = z.infer<
   typeof completeSessionFormSchema
 >;
+
+export const punctualCheckInFormSchema = completeSessionFormSchema;
+
+export type PunctualCheckInFormValues = CompleteSessionFormValues;
+
+export const rescheduleStrategySchema = z.enum(
+  ["PUSH_QUEUE", "REABSORB_CIRCULAR", "KEEP_AS_IS"],
+  {
+    errorMap: () => ({
+      message: "Selecione uma das 3 estratégias de reagendamento.",
+    }),
+  }
+);
+
+export const missSessionRequestSchema = z.object({
+  strategy: rescheduleStrategySchema,
+  referenceDate: z
+    .string()
+    .regex(
+      ISO_DATE_REGEX,
+      "Informe uma data de referência válida (YYYY-MM-DD)."
+    )
+    .optional(),
+});
+
+export type MissSessionRequestValues = z.infer<typeof missSessionRequestSchema>;

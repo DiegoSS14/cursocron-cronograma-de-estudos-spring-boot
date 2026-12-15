@@ -33,7 +33,7 @@ export function OverdueSessionsBanner({
             aria-hidden="true"
           />
           <div className="flex flex-col gap-0.5">
-            <h2 className="text-sm font-semibold text-warning-on-container">
+            <h2 className="text-sm font-semibold text-warning-on-container tabular-nums">
               Pendências de datas anteriores ({sessions.length})
             </h2>
             <p className="text-xs text-warning-on-container/90">

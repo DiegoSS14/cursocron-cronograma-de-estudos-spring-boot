@@ -6,12 +6,19 @@ import {
   ArrowDown,
   ArrowRightLeft,
   ArrowUp,
+  BookOpen,
   Pencil,
   Plus,
   Trash2,
 } from "lucide-react";
-import type { StudyTopicResponse } from "@/lib/api/types";
+import type { StudyTopicResponse, TopicPriority } from "@/lib/api/types";
 import { formatIntegerPtBr, formatPercentPtBr } from "@/lib/date/formatters";
+
+const LOW_RISK_PRIORITY_LABELS: Record<TopicPriority, string> = {
+  ALTA: "Alta",
+  MEDIA: "Média",
+  BAIXA: "Baixa",
+};
 
 interface LowRiskBlockSectionProps {
   topics: StudyTopicResponse[];
@@ -22,6 +29,7 @@ interface LowRiskBlockSectionProps {
   onSwitchBlock: (topic: StudyTopicResponse) => void;
   onToggleArchive: (topic: StudyTopicResponse) => void;
   onDeleteTopic: (topic: StudyTopicResponse) => void;
+  onPunctualStudy?: (topic: StudyTopicResponse) => void;
 }
 
 export function LowRiskBlockSection({
@@ -33,11 +41,13 @@ export function LowRiskBlockSection({
   onSwitchBlock,
   onToggleArchive,
   onDeleteTopic,
+  onPunctualStudy,
 }: LowRiskBlockSectionProps) {
   return (
     <section
+      id="baixo-risco"
       aria-labelledby="sec-low-risk-title"
-      className="flex flex-col gap-3 pt-2 border-t border-outline"
+      className="flex flex-col gap-3 pt-2 border-t border-outline scroll-mt-6"
     >
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
@@ -111,7 +121,7 @@ export function LowRiskBlockSection({
                         {topic.subject}
                       </span>
                       <span className="text-[11px] text-low-risk">
-                        · Prioridade {topic.priority.toLowerCase()}
+                        · Prioridade {LOW_RISK_PRIORITY_LABELS[topic.priority]}
                       </span>
                       {topic.archived && (
                         <span className="px-1.5 py-0.5 rounded-full bg-surface-subtle text-muted text-[10px]">
@@ -140,6 +150,19 @@ export function LowRiskBlockSection({
                   </div>
 
                   <div className="flex items-center gap-0.5">
+                    {onPunctualStudy && !topic.archived ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => onPunctualStudy(topic)}
+                        title="Registrar consulta pontual"
+                        aria-label={`Registrar consulta pontual em ${topic.title}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 mr-1 rounded-full border border-outline bg-surface text-on-surface-subtle hover:text-primary hover:border-primary/40 hover:bg-primary-container/50 text-xs font-medium transition-colors disabled:opacity-40"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Consulta</span>
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       disabled={isBusy}

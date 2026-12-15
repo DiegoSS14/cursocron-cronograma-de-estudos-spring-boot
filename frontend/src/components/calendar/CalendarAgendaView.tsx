@@ -8,6 +8,8 @@ import {
   ChevronRight,
   Clock,
   Pencil,
+  Repeat,
+  XCircle,
 } from "lucide-react";
 import type {
   CyclicScheduleResponse,
@@ -36,6 +38,7 @@ interface CalendarAgendaViewProps {
   sessions: ScheduledSessionResponse[];
   loading: boolean;
   onEditSessionPeriod: (session: ScheduledSessionResponse) => void;
+  onMissSession?: (session: ScheduledSessionResponse) => void;
 }
 
 const WEEKDAY_HEADERS = ["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"];
@@ -149,6 +152,7 @@ export function CalendarAgendaView({
   sessions,
   loading,
   onEditSessionPeriod,
+  onMissSession,
 }: CalendarAgendaViewProps) {
   const todayIso = getLocalReferenceDate();
 
@@ -214,7 +218,7 @@ export function CalendarAgendaView({
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-on-surface tabular-nums">
-              <Clock className="h-3.5 w-3.5 text-primary" />
+              <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
               {range.label}
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-subtle px-2.5 py-0.5 text-[11px] font-medium text-on-surface-subtle">
@@ -229,14 +233,26 @@ export function CalendarAgendaView({
           </div>
 
           {session.status === "PENDENTE" && (
-            <button
-              type="button"
-              onClick={() => onEditSessionPeriod(session)}
-              className="inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2.5 py-1 text-xs font-medium text-on-surface transition-colors hover:bg-surface-subtle"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              <span>Ajustar período</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onEditSessionPeriod(session)}
+                className="inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2.5 py-1 text-xs font-medium text-on-surface transition-colors hover:bg-surface-subtle"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Ajustar período</span>
+              </button>
+              {onMissSession ? (
+                <button
+                  type="button"
+                  onClick={() => onMissSession(session)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2.5 py-1 text-xs font-medium text-on-surface-subtle transition-colors hover:bg-surface-subtle hover:text-on-surface"
+                >
+                  <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Não concluído</span>
+                </button>
+              ) : null}
+            </div>
           )}
         </div>
 
@@ -257,6 +273,12 @@ export function CalendarAgendaView({
             <span className="font-mono text-[11px] text-muted tabular-nums">
               Ciclo {session.cycleRound}
             </span>
+            {session.isReabsorbed ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warning-container px-2 py-0.5 text-[10px] font-medium text-warning-on-container">
+                <Repeat className="h-3 w-3" aria-hidden="true" />
+                <span>Reabsorvida</span>
+              </span>
+            ) : null}
           </div>
 
           <h4 className="text-sm font-semibold text-on-surface">
@@ -273,7 +295,10 @@ export function CalendarAgendaView({
             role="status"
             className="mt-2.5 flex items-center gap-2 rounded-lg border border-error/40 bg-error-container px-2.5 py-1.5 text-xs font-medium text-error-on-container"
           >
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <AlertTriangle
+              className="h-3.5 w-3.5 shrink-0"
+              aria-hidden="true"
+            />
             <span>
               Conflito de horário detectado com{" "}
               {session.conflictingSessionIds.length} outro(s) evento(s). Nenhum
@@ -308,7 +333,7 @@ export function CalendarAgendaView({
                 aria-label="Período anterior"
                 className="flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-subtle hover:text-on-surface"
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
               </button>
               <span
                 id="calendar-agenda-heading"
@@ -322,7 +347,7 @@ export function CalendarAgendaView({
                 aria-label="Próximo período"
                 className="flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-subtle hover:text-on-surface"
               >
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -360,11 +385,16 @@ export function CalendarAgendaView({
 
         {/* Schedule Filters */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline pt-3">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            role="group"
+            aria-label="Filtrar eventos por cronograma"
+            className="flex flex-wrap items-center gap-1.5"
+          >
             <button
               type="button"
+              aria-pressed={filterScheduleId === "ALL"}
               onClick={() => onFilterScheduleChange("ALL")}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+              className={`rounded-full px-3 py-1 text-xs font-medium tabular-nums transition-colors ${
                 filterScheduleId === "ALL"
                   ? "bg-primary-container text-primary-on-container"
                   : "border border-outline bg-surface text-on-surface-subtle hover:bg-surface-subtle"
@@ -376,6 +406,7 @@ export function CalendarAgendaView({
               <button
                 key={sch.id}
                 type="button"
+                aria-pressed={filterScheduleId === sch.id}
                 onClick={() => onFilterScheduleChange(sch.id)}
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                   filterScheduleId === sch.id
@@ -459,6 +490,8 @@ export function CalendarAgendaView({
                   <button
                     key={dateIso}
                     type="button"
+                    aria-pressed={isSelected}
+                    aria-label={`${formatDatePtBr(dateIso)} — ${daySessions.length} ${daySessions.length === 1 ? "sessão" : "sessões"}${hasConflict ? " (com conflito de horário)" : ""}`}
                     onClick={() => onSelectDate(dateIso)}
                     className={`flex min-h-[68px] flex-col items-start gap-1 p-1.5 text-left transition-colors sm:min-h-[92px] sm:p-2 ${
                       !inCurrentMonth

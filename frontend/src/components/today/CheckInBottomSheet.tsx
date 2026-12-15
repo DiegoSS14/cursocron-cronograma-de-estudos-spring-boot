@@ -161,6 +161,17 @@ export function CheckInBottomSheet({
     };
   }, [parsedDone, parsedCorrect]);
 
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !submitting) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, submitting, onClose]);
+
   if (!open || !session) {
     return null;
   }

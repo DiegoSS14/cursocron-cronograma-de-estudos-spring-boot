@@ -12,14 +12,18 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { listPlans } from "@/lib/api/plans";
-import { completeSession } from "@/lib/api/sessions";
+import { recordPunctualCheckIn } from "@/lib/api/history";
+import { getPlanDetail, listPlans } from "@/lib/api/plans";
+import { completeSession, missSession } from "@/lib/api/sessions";
 import { getTodayDashboard } from "@/lib/api/today";
 import type {
   CompleteSessionRequest,
   KpiScope,
+  PunctualCheckInRequest,
+  RescheduleStrategy,
   ScheduledSessionResponse,
   StudyPlanSummaryResponse,
+  StudyTopicResponse,
   TodayDashboardResponse,
 } from "@/lib/api/types";
 import {
@@ -34,6 +38,17 @@ import { KpiHeaderGrid } from "@/components/kpi/KpiHeaderGrid";
 import { OverdueSessionsBanner } from "@/components/today/OverdueSessionsBanner";
 import { SessionEventCard } from "@/components/today/SessionEventCard";
 import { CheckInBottomSheet } from "@/components/today/CheckInBottomSheet";
+import { MissedSessionModal } from "@/components/today/MissedSessionModal";
+import { PunctualStudySheet } from "@/components/plans/PunctualStudySheet";
+
+const STRATEGY_FEEDBACK_LABELS: Record<RescheduleStrategy, string> = {
+  PUSH_QUEUE:
+    "Sessão registrada como não concluída. Fila empurrada (+1 dia disponível) com histórico preservado.",
+  REABSORB_CIRCULAR:
+    "Sessão registrada como não concluída. Tópico reabsorvido na fila circular sem alterar datas da volta atual.",
+  KEEP_AS_IS:
+    "Sessão registrada como não concluída no histórico imutável. Agenda futura mantida intacta.",
+};
 
 function formatLongDatePtBr(isoDate: string): string {
   try {
@@ -68,6 +83,17 @@ export default function TodayPage() {
     useState<ScheduledSessionResponse | null>(null);
   const [completingSession, setCompletingSession] = useState(false);
   const [checkInError, setCheckInError] = useState<string | null>(null);
+  const [sessionToMiss, setSessionToMiss] =
+    useState<ScheduledSessionResponse | null>(null);
+  const [missingSession, setMissingSession] = useState(false);
+  const [missError, setMissError] = useState<string | null>(null);
+  const [punctualSheetOpen, setPunctualSheetOpen] = useState(false);
+  const [punctualLowRiskTopics, setPunctualLowRiskTopics] = useState<
+    StudyTopicResponse[]
+  >([]);
+  const [loadingPunctualTopics, setLoadingPunctualTopics] = useState(false);
+  const [punctualSubmitting, setPunctualSubmitting] = useState(false);
+  const [punctualError, setPunctualError] = useState<string | null>(null);
 
   const loadDashboard = useCallback(
     async (opts?: {
@@ -197,9 +223,116 @@ export default function TodayPage() {
   }
 
   function handleRequestMissSession(session: ScheduledSessionResponse) {
-    setActionHint(
-      `Sessão selecionada para reagendamento: ${session.subject} — ${session.topicTitle}.`
-    );
+    setMissError(null);
+    setActionHint(null);
+    setSessionToMiss(session);
+  }
+
+  function handleCloseMissModal() {
+    if (missingSession) return;
+    setSessionToMiss(null);
+    setMissError(null);
+  }
+
+  async function handleOpenPunctualShortcut() {
+    if (!activePlan) return;
+    setLoadingPunctualTopics(true);
+    setPunctualError(null);
+    setActionHint(null);
+    try {
+      const detail = await getPlanDetail(activePlan.id, { scope });
+      setPunctualLowRiskTopics(detail.lowRiskTopics.filter((t) => !t.archived));
+      setPunctualSheetOpen(true);
+    } catch (err) {
+      setActionHint(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível carregar os tópicos de Baixo Risco."
+      );
+    } finally {
+      setLoadingPunctualTopics(false);
+    }
+  }
+
+  function handleClosePunctualSheet() {
+    if (punctualSubmitting) return;
+    setPunctualSheetOpen(false);
+    setPunctualError(null);
+  }
+
+  async function handleConfirmPunctualFromToday(
+    topicId: string,
+    payload: PunctualCheckInRequest
+  ) {
+    setPunctualSubmitting(true);
+    setPunctualError(null);
+    try {
+      const result = await recordPunctualCheckIn(topicId, payload);
+      setDashboard((prev) => {
+        if (!prev) return prev;
+        const updatedKpis =
+          prev.activePlan && prev.activePlan.id === result.principalKpis.planId
+            ? scope === "CONSOLIDADO"
+              ? result.consolidatedKpis
+              : result.principalKpis
+            : prev.kpis;
+        return { ...prev, kpis: updatedKpis };
+      });
+      setPunctualSheetOpen(false);
+      setActionHint(
+        scope === "CONSOLIDADO"
+          ? "Consulta pontual salva no histórico imutável e KPIs consolidados atualizados."
+          : "Consulta pontual salva no histórico imutável. KPIs do Bloco Principal (80/20) mantidos isolados."
+      );
+      await loadDashboard();
+    } catch (err) {
+      setPunctualError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível registrar a consulta pontual."
+      );
+    } finally {
+      setPunctualSubmitting(false);
+    }
+  }
+
+  async function handleConfirmMissSession(
+    sessionId: string,
+    strategy: RescheduleStrategy
+  ) {
+    setMissingSession(true);
+    setMissError(null);
+    try {
+      await missSession(sessionId, {
+        strategy,
+        referenceDate: dashboard?.referenceDate ?? getLocalReferenceDate(),
+      });
+
+      setDashboard((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          overdueSessions: prev.overdueSessions.filter(
+            (s) => s.id !== sessionId
+          ),
+          todaySessions: prev.todaySessions.map((s) =>
+            s.id === sessionId ? { ...s, status: "NAO_CONCLUIDO" } : s
+          ),
+        };
+      });
+
+      setSessionToMiss(null);
+      setActionHint(STRATEGY_FEEDBACK_LABELS[strategy]);
+      await loadDashboard();
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Não foi possível aplicar a estratégia de reagendamento.";
+      setMissError(message);
+    } finally {
+      setMissingSession(false);
+    }
   }
 
   const formattedTodayDate = useMemo(() => {
@@ -324,7 +457,7 @@ export default function TodayPage() {
                 type="button"
                 aria-pressed={!selectedScheduleId}
                 onClick={() => handleScheduleFilter(undefined)}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors duration-100 ${
+                className={`px-3 py-1 rounded-full text-xs font-medium tabular-nums transition-colors duration-100 ${
                   !selectedScheduleId
                     ? "bg-secondary text-secondary-foreground"
                     : "bg-surface border border-outline text-on-surface-subtle hover:bg-surface-subtle"
@@ -480,13 +613,19 @@ export default function TodayPage() {
                 ) : null}
 
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <Link
-                    href="/plans#baixo-risco"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary text-primary-foreground text-xs sm:text-sm font-medium hover:opacity-90 transition-opacity"
+                  <button
+                    type="button"
+                    disabled={loadingPunctualTopics}
+                    onClick={() => void handleOpenPunctualShortcut()}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary text-primary-foreground text-xs sm:text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
                   >
                     <BookOpen className="w-4 h-4" aria-hidden="true" />
-                    <span>Consulta Pontual (Baixo Risco)</span>
-                  </Link>
+                    <span>
+                      {loadingPunctualTopics
+                        ? "Carregando Baixo Risco..."
+                        : "Consulta Pontual (Baixo Risco)"}
+                    </span>
+                  </button>
                   <Link
                     href="/calendar"
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-outline bg-surface text-on-surface-subtle hover:bg-surface-subtle text-xs sm:text-sm font-medium transition-colors"
@@ -508,6 +647,26 @@ export default function TodayPage() {
         serverError={checkInError}
         onClose={handleCloseCheckIn}
         onSubmit={handleConfirmCheckIn}
+      />
+
+      <MissedSessionModal
+        open={Boolean(sessionToMiss)}
+        session={sessionToMiss}
+        timezone={dashboard?.timezone}
+        submitting={missingSession}
+        serverError={missError}
+        onClose={handleCloseMissModal}
+        onConfirm={handleConfirmMissSession}
+      />
+
+      <PunctualStudySheet
+        open={punctualSheetOpen}
+        topic={null}
+        availableTopics={punctualLowRiskTopics}
+        submitting={punctualSubmitting}
+        serverError={punctualError}
+        onClose={handleClosePunctualSheet}
+        onSubmit={handleConfirmPunctualFromToday}
       />
     </div>
   );

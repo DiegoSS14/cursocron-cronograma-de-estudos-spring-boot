@@ -12,11 +12,16 @@ import {
   updateSchedule,
   updateScheduleStatus,
 } from "@/lib/api/schedules";
-import { listSessions, updateSessionPeriod } from "@/lib/api/sessions";
+import {
+  listSessions,
+  missSession,
+  updateSessionPeriod,
+} from "@/lib/api/sessions";
 import type {
   CreateScheduleRequest,
   CyclicScheduleDetailResponse,
   CyclicScheduleResponse,
+  RescheduleStrategy,
   ScheduledSessionResponse,
   StudyPlanDetailResponse,
   StudyPlanSummaryResponse,
@@ -29,6 +34,7 @@ import {
   type CalendarViewMode,
 } from "@/components/calendar/CalendarAgendaView";
 import { EditSessionPeriodDialog } from "@/components/calendar/EditSessionPeriodDialog";
+import { MissedSessionModal } from "@/components/today/MissedSessionModal";
 
 interface ScheduleConflictState {
   scheduleId: string;
@@ -129,6 +135,13 @@ export default function CalendarPage() {
     useState<ScheduledSessionResponse | null>(null);
   const [periodSubmitting, setPeriodSubmitting] = useState(false);
   const [periodError, setPeriodError] = useState<string | null>(null);
+
+  // Missed session reschedule modal
+  const [sessionToMiss, setSessionToMiss] =
+    useState<ScheduledSessionResponse | null>(null);
+  const [missingSession, setMissingSession] = useState(false);
+  const [missError, setMissError] = useState<string | null>(null);
+  const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
 
   const visibleRange = useMemo(
     () => computeVisibleDateRange(viewMode, selectedDate),
@@ -360,6 +373,40 @@ export default function CalendarPage() {
     }
   }
 
+  async function handleConfirmMissSession(
+    sessionId: string,
+    strategy: RescheduleStrategy
+  ) {
+    setMissingSession(true);
+    setMissError(null);
+    setFeedbackNotice(null);
+    try {
+      await missSession(sessionId, {
+        strategy,
+        referenceDate: getLocalReferenceDate(),
+      });
+      setSessionToMiss(null);
+      const strategyLabel =
+        strategy === "PUSH_QUEUE"
+          ? "Empurrar fila (+1 dia)"
+          : strategy === "REABSORB_CIRCULAR"
+            ? "Reabsorver no ciclo (Fila Circular)"
+            : "Manter como está";
+      setFeedbackNotice(
+        `Sessão registrada como não concluída (${strategyLabel}). Histórico preservado e agenda atualizada.`
+      );
+      await fetchSessions();
+    } catch (err) {
+      setMissError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível aplicar a estratégia de reagendamento."
+      );
+    } finally {
+      setMissingSession(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-5">
       <header className="flex flex-col gap-1">
@@ -380,6 +427,22 @@ export default function CalendarPage() {
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{globalError}</span>
+        </div>
+      )}
+
+      {feedbackNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary-container/70 px-4 py-2.5 text-xs text-primary-on-container"
+        >
+          <span>{feedbackNotice}</span>
+          <button
+            type="button"
+            onClick={() => setFeedbackNotice(null)}
+            className="text-xs font-semibold underline shrink-0"
+          >
+            Fechar
+          </button>
         </div>
       )}
 
@@ -460,6 +523,11 @@ export default function CalendarPage() {
               setPeriodError(null);
               setEditingSession(session);
             }}
+            onMissSession={(session) => {
+              setMissError(null);
+              setFeedbackNotice(null);
+              setSessionToMiss(session);
+            }}
           />
         </div>
       </div>
@@ -474,6 +542,19 @@ export default function CalendarPage() {
           setPeriodError(null);
         }}
         onSubmit={handleSubmitSessionPeriod}
+      />
+
+      <MissedSessionModal
+        open={sessionToMiss !== null}
+        session={sessionToMiss}
+        submitting={missingSession}
+        serverError={missError}
+        onClose={() => {
+          if (missingSession) return;
+          setSessionToMiss(null);
+          setMissError(null);
+        }}
+        onConfirm={handleConfirmMissSession}
       />
     </div>
   );

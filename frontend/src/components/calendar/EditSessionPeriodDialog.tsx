@@ -72,6 +72,17 @@ export function EditSessionPeriodDialog({
     }
   }, [open, session]);
 
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !submitting) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, submitting, onClose]);
+
   if (!open || !session) {
     return null;
   }
@@ -138,7 +149,7 @@ export function EditSessionPeriodDialog({
             aria-label="Fechar modal"
             className="rounded-full p-1.5 text-muted transition-colors hover:bg-surface-subtle hover:text-on-surface"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -212,7 +223,7 @@ export function EditSessionPeriodDialog({
 
           {startDate && endDate && endDate > startDate && (
             <div className="flex items-center gap-2 rounded-lg bg-primary-container px-3 py-2 text-xs text-primary-on-container">
-              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 Sessão atravessando a meia-noite (encerra no dia seguinte).
               </span>
@@ -224,7 +235,10 @@ export function EditSessionPeriodDialog({
               role="alert"
               className="flex items-start gap-2 rounded-lg border border-error/30 bg-error-container px-3 py-2 text-xs text-error-on-container"
             >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
               <span>{fieldError || serverError}</span>
             </div>
           )}

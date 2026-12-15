@@ -76,6 +76,17 @@ export function TopicFormDialog({
     setFieldErrors({});
   }, [open, mode, defaultBlock, editingTopic]);
 
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !submitting) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, submitting, onClose]);
+
   if (!open) return null;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -162,9 +173,14 @@ export function TopicFormDialog({
             <span className="text-xs font-medium text-on-surface-subtle">
               Bloco Pareto 80/20
             </span>
-            <div className="grid grid-cols-2 gap-2">
+            <div
+              role="group"
+              aria-label="Bloco Pareto 80/20"
+              className="grid grid-cols-2 gap-2"
+            >
               <button
                 type="button"
+                aria-pressed={block === "PRINCIPAL"}
                 onClick={() => setBlock("PRINCIPAL")}
                 className={`px-3 py-2.5 rounded border text-left transition-colors ${
                   block === "PRINCIPAL"
@@ -181,6 +197,7 @@ export function TopicFormDialog({
               </button>
               <button
                 type="button"
+                aria-pressed={block === "BAIXO_RISCO"}
                 onClick={() => setBlock("BAIXO_RISCO")}
                 className={`px-3 py-2.5 rounded border text-left transition-colors ${
                   block === "BAIXO_RISCO"
@@ -330,7 +347,10 @@ export function TopicFormDialog({
           </div>
 
           {serverError && (
-            <div className="p-3 rounded bg-error-container text-error-on-container text-xs">
+            <div
+              role="alert"
+              className="p-3 rounded bg-error-container text-error-on-container text-xs"
+            >
               {serverError}
             </div>
           )}

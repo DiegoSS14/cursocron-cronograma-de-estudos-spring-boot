@@ -29,7 +29,7 @@ export function BottomNav() {
               key={href}
               href={href}
               aria-current={isActive ? "page" : undefined}
-              className={`flex flex-col items-center justify-center gap-1 rounded-md text-[11px] font-medium transition-colors duration-100 ${
+              className={`flex flex-col items-center justify-center gap-1 rounded-md text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-100 ${
                 isActive ? "text-primary" : "text-muted hover:text-on-surface"
               }`}
             >

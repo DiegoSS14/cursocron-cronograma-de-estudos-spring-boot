@@ -133,6 +133,7 @@ class PlanOriginDecouplingContractTest {
                 executionLogRepository,
                 planKpiQueryService,
                 scheduleManagementService,
+                scheduleEngine,
                 fixedClock
         );
     }
@@ -675,6 +676,16 @@ class PlanOriginDecouplingContractTest {
             store.values().removeIf(s -> s.scheduleId().equals(scheduleId)
                     && s.status() == SessionStatus.PENDENTE
                     && !s.scheduledDate().isBefore(fromDate));
+        }
+
+        @Override
+        public void deletePendingByScheduleIdAndIds(UUID scheduleId, Collection<UUID> sessionIds) {
+            if (sessionIds == null || sessionIds.isEmpty()) {
+                return;
+            }
+            store.values().removeIf(s -> s.scheduleId().equals(scheduleId)
+                    && s.status() == SessionStatus.PENDENTE
+                    && sessionIds.contains(s.id()));
         }
 
         @Override

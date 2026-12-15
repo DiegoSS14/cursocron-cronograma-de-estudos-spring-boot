@@ -197,7 +197,14 @@ export function PrincipalBlockSection({
                       </span>
                       <span className="text-muted">{progressRatio}%</span>
                     </div>
-                    <div className="w-full h-1.5 rounded-full bg-surface-subtle overflow-hidden">
+                    <div
+                      role="progressbar"
+                      aria-label={`Progresso de questões de ${topic.title}`}
+                      aria-valuenow={progressRatio}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      className="w-full h-1.5 rounded-full bg-surface-subtle overflow-hidden"
+                    >
                       <div
                         className="h-full bg-primary rounded-full transition-all duration-200"
                         style={{ width: `${progressRatio}%` }}

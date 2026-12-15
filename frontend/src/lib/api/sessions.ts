@@ -2,6 +2,8 @@ import { apiRequest } from "./client";
 import type {
   CheckInResultResponse,
   CompleteSessionRequest,
+  MissSessionRequest,
+  MissSessionResultResponse,
   ScheduledSessionResponse,
   UpdateSessionPeriodRequest,
 } from "./types";
@@ -43,6 +45,16 @@ export function completeSession(
   payload: CompleteSessionRequest
 ): Promise<CheckInResultResponse> {
   return apiRequest<CheckInResultResponse>(`/sessions/${sessionId}/complete`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function missSession(
+  sessionId: string,
+  payload: MissSessionRequest
+): Promise<MissSessionResultResponse> {
+  return apiRequest<MissSessionResultResponse>(`/sessions/${sessionId}/miss`, {
     method: "POST",
     body: payload,
   });

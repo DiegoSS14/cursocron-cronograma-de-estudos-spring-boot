@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
+import { recordPunctualCheckIn } from "@/lib/api/history";
 import {
   archiveTopic,
   createPlan,
@@ -27,6 +28,7 @@ import {
 import type {
   KpiScope,
   ParetoBlock,
+  PunctualCheckInRequest,
   StudyPlanDetailResponse,
   StudyPlanSummaryResponse,
   StudyTopicResponse,
@@ -35,6 +37,7 @@ import { formatIntegerPtBr, formatPercentPtBr } from "@/lib/date/formatters";
 import { PrincipalBlockSection } from "@/components/plans/PrincipalBlockSection";
 import { LowRiskBlockSection } from "@/components/plans/LowRiskBlockSection";
 import { PlanFormDialog } from "@/components/plans/PlanFormDialog";
+import { PunctualStudySheet } from "@/components/plans/PunctualStudySheet";
 import {
   TopicFormDialog,
   type TopicDialogSubmitPayload,
@@ -84,6 +87,14 @@ export default function PlansPage() {
   );
   const [topicSubmitting, setTopicSubmitting] = useState(false);
   const [topicDialogError, setTopicDialogError] = useState<string | null>(null);
+
+  // Punctual study sheet state (Low Risk)
+  const [punctualTopic, setPunctualTopic] = useState<StudyTopicResponse | null>(
+    null
+  );
+  const [punctualSubmitting, setPunctualSubmitting] = useState(false);
+  const [punctualError, setPunctualError] = useState<string | null>(null);
+  const [punctualFeedback, setPunctualFeedback] = useState<string | null>(null);
 
   const fetchPlans = useCallback(async (preferredPlanId?: string | null) => {
     setLoadingPlans(true);
@@ -417,6 +428,45 @@ export default function PlansPage() {
     }
   }
 
+  function handleOpenPunctualStudy(topic: StudyTopicResponse) {
+    setPunctualError(null);
+    setPunctualFeedback(null);
+    setPunctualTopic(topic);
+  }
+
+  function handleClosePunctualStudy() {
+    if (punctualSubmitting) return;
+    setPunctualTopic(null);
+    setPunctualError(null);
+  }
+
+  async function handleConfirmPunctualStudy(
+    topicId: string,
+    payload: PunctualCheckInRequest
+  ) {
+    if (!planDetail) return;
+    setPunctualSubmitting(true);
+    setPunctualError(null);
+    try {
+      await recordPunctualCheckIn(topicId, payload);
+      setPunctualTopic(null);
+      setPunctualFeedback(
+        kpiScope === "CONSOLIDADO"
+          ? "Consulta pontual salva no histórico imutável e KPIs consolidados atualizados."
+          : "Consulta pontual salva no histórico imutável. Os KPIs do Bloco Principal (80/20) permanecem isolados; ative 'Consolidado' para incluí-la."
+      );
+      await fetchPlanDetail(planDetail.id, kpiScope, includeArchivedTopics);
+    } catch (err) {
+      setPunctualError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível registrar a consulta pontual."
+      );
+    } finally {
+      setPunctualSubmitting(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       {/* Header + Actions */}
@@ -502,11 +552,29 @@ export default function PlansPage() {
         </div>
       )}
 
+      {punctualFeedback && (
+        <div
+          role="status"
+          className="rounded-lg border border-primary/30 bg-primary-container/70 text-primary-on-container px-4 py-2.5 text-xs sm:text-sm flex items-center justify-between gap-3"
+        >
+          <span>{punctualFeedback}</span>
+          <button
+            type="button"
+            onClick={() => setPunctualFeedback(null)}
+            className="text-xs font-semibold underline shrink-0"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
       {/* Plan Selector Strip */}
       {loadingPlans ? (
-        <div className="p-6 rounded-xl bg-surface border border-outline text-sm text-muted">
-          Carregando planos de estudos...
-        </div>
+        <div
+          aria-busy="true"
+          aria-label="Carregando planos de estudos"
+          className="h-20 rounded-xl bg-surface border border-outline animate-pulse"
+        />
       ) : plans.length === 0 ? (
         <div className="pareto-principal-card rounded-xl p-8 flex flex-col items-center text-center gap-3">
           <div className="w-12 h-12 rounded-full bg-primary-container text-primary-on-container flex items-center justify-center">
@@ -609,8 +677,20 @@ export default function PlansPage() {
           </div>
 
           {loadingDetail || !planDetail ? (
-            <div className="p-6 rounded-xl bg-surface border border-outline text-sm text-muted">
-              Carregando tópicos Pareto 80/20...
+            <div
+              aria-busy="true"
+              aria-label="Carregando tópicos Pareto 80/20"
+              className="flex flex-col gap-3"
+            >
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="h-24 rounded-lg bg-surface border border-outline animate-pulse"
+                  />
+                ))}
+              </div>
+              <div className="h-44 rounded-xl bg-surface border border-outline animate-pulse" />
             </div>
           ) : (
             <div className="flex flex-col gap-6">
@@ -620,11 +700,16 @@ export default function PlansPage() {
                 className="flex flex-col gap-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center rounded-full border border-outline bg-surface p-0.5 text-xs">
+                  <div
+                    role="group"
+                    aria-label="Escopo dos indicadores"
+                    className="inline-flex items-center rounded-full border border-outline bg-surface p-0.5 text-xs"
+                  >
                     <button
                       type="button"
+                      aria-pressed={kpiScope === "PRINCIPAL"}
                       onClick={() => setKpiScope("PRINCIPAL")}
-                      className={`px-3 py-1 rounded-full font-medium transition-colors ${
+                      className={`px-3 py-1 rounded-full font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                         kpiScope === "PRINCIPAL"
                           ? "bg-primary-container text-primary-on-container"
                           : "text-muted hover:text-on-surface"
@@ -634,8 +719,9 @@ export default function PlansPage() {
                     </button>
                     <button
                       type="button"
+                      aria-pressed={kpiScope === "CONSOLIDADO"}
                       onClick={() => setKpiScope("CONSOLIDADO")}
-                      className={`px-3 py-1 rounded-full font-medium transition-colors ${
+                      className={`px-3 py-1 rounded-full font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                         kpiScope === "CONSOLIDADO"
                           ? "bg-surface-subtle text-on-surface"
                           : "text-muted hover:text-on-surface"
@@ -726,6 +812,7 @@ export default function PlansPage() {
                 onSwitchBlock={handleSwitchBlock}
                 onToggleArchive={handleToggleTopicArchive}
                 onDeleteTopic={handleDeleteTopic}
+                onPunctualStudy={handleOpenPunctualStudy}
               />
             </div>
           )}
@@ -756,6 +843,15 @@ export default function PlansPage() {
         serverError={topicDialogError}
         onClose={() => setTopicDialogOpen(false)}
         onSubmit={handleTopicSubmit}
+      />
+
+      <PunctualStudySheet
+        open={Boolean(punctualTopic)}
+        topic={punctualTopic}
+        submitting={punctualSubmitting}
+        serverError={punctualError}
+        onClose={handleClosePunctualStudy}
+        onSubmit={handleConfirmPunctualStudy}
       />
     </div>
   );
