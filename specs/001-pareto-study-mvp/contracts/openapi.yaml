@@ -1,0 +1,1520 @@
+openapi: 3.1.0
+info:
+  title: CursoCron MVP API
+  version: 1.0.0
+  description: >
+    API REST do CursoCron para planejamento e acompanhamento de estudos para concursos
+    baseado na metodologia Pareto 80/20. Segue estritamente o contrato canônico agnóstico
+    à origem (MANUAL no MVP; preparado para AI_GENERATED), múltiplos cronogramas cíclicos
+    com eventos datados/horários, histórico imutável append-only e KPIs determinísticos.
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Ambiente local / Docker Compose
+
+tags:
+  - name: Plans
+    description: Gestão de Planos de Estudos (via porta única PlanIngestionService)
+  - name: Topics
+    description: Gestão de Tópicos particionados em Bloco Principal (80/20) e Baixo Risco
+  - name: Schedules
+    description: Gestão de múltiplos Cronogramas Cíclicos e projeção no calendário
+  - name: Sessions
+    description: Eventos agendados no calendário, check-in e 3 estratégias de não conclusão
+  - name: Today
+    description: Tela do Dia com KPIs determinísticos, eventos de hoje e pendências
+  - name: History
+    description: Histórico imutável de execuções e consultas pontuais
+
+paths:
+  /plans:
+    get:
+      tags: [Plans]
+      summary: Listar planos de estudos
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PlanStatus'
+      responses:
+        '200':
+          description: Lista de planos ordenados por criação mais recente
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StudyPlanSummaryResponse'
+    post:
+      tags: [Plans]
+      summary: Criar plano de estudos manual (delega para PlanIngestionService com origin=MANUAL)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePlanRequest'
+      responses:
+        '201':
+          description: Plano criado com status ATIVO e origin MANUAL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyPlanDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /plans/{planId}:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    get:
+      tags: [Plans]
+      summary: Obter plano com tópicos particionados em Bloco Principal e Baixo Risco e KPIs padrão
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/KpiScope'
+            default: PRINCIPAL
+        - name: includeArchivedTopics
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Detalhe do plano com blocos Pareto separados e contadores derivados
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyPlanDetailResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Plans]
+      summary: Atualizar metadados do plano (título e concurso/banca alvo)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePlanRequest'
+      responses:
+        '200':
+          description: Plano atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyPlanSummaryResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Plans]
+      summary: Excluir plano sem histórico (bloqueado com 409 se houver registros históricos)
+      responses:
+        '204':
+          description: Plano excluído com sucesso
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/HistoricalProtectionConflict'
+
+  /plans/{planId}/status:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    patch:
+      tags: [Plans]
+      summary: Arquivar ou reativar plano de estudos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  $ref: '#/components/schemas/PlanStatus'
+      responses:
+        '200':
+          description: Status do plano atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyPlanSummaryResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /plans/{planId}/kpis:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    get:
+      tags: [Today]
+      summary: Calcular os 4 KPIs globais determinísticos do plano (PRINCIPAL por padrão ou CONSOLIDADO)
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/KpiScope'
+            default: PRINCIPAL
+      responses:
+        '200':
+          description: KPIs calculados exclusivamente a partir de study_execution_logs e metas do plano
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanKpisResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /plans/{planId}/topics:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    post:
+      tags: [Topics]
+      summary: Cadastrar novo tópico no plano (inicia com status NAO_INICIADO)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTopicRequest'
+      responses:
+        '201':
+          description: Tópico criado no bloco especificado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyTopicResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /plans/{planId}/topics/reorder:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    patch:
+      tags: [Topics]
+      summary: Reordenar tópicos dentro de um bloco Pareto específico (PRINCIPAL ou BAIXO_RISCO)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [block, orderedTopicIds]
+              properties:
+                block:
+                  $ref: '#/components/schemas/ParetoBlock'
+                orderedTopicIds:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '204':
+          description: Ordem atualizada com sucesso
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /topics/{topicId}:
+    parameters:
+      - $ref: '#/components/parameters/TopicId'
+    put:
+      tags: [Topics]
+      summary: Editar tópico (incluindo mudança de bloco, prioridade, meta, ação recomendada ou status)
+      description: >
+        Alterar status para DOMINADO remove o tópico automaticamente das projeções futuras PENDENTE
+        dos cronogramas ativos; retornar para EM_ANDAMENTO ou NAO_INICIADO recoloca o tópico nas projeções futuras.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTopicRequest'
+      responses:
+        '200':
+          description: Tópico atualizado com contadores derivados recalculados
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyTopicResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Topics]
+      summary: Excluir tópico sem histórico (bloqueia com 409 se houver execuções históricas, orientando arquivamento)
+      responses:
+        '204':
+          description: Tópico excluído fisicamente
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/HistoricalProtectionConflict'
+
+  /topics/{topicId}/archive:
+    parameters:
+      - $ref: '#/components/parameters/TopicId'
+    patch:
+      tags: [Topics]
+      summary: Arquivar ou desarquivar tópico preservando 100% do histórico
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [archived]
+              properties:
+                archived:
+                  type: boolean
+      responses:
+        '200':
+          description: Estado de arquivamento atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudyTopicResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /topics/{topicId}/punctual-check-ins:
+    parameters:
+      - $ref: '#/components/parameters/TopicId'
+    post:
+      tags: [History]
+      summary: Registrar consulta pontual avulsa (principalmente para tópicos BAIXO_RISCO)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PunctualCheckInRequest'
+      responses:
+        '201':
+          description: Execução pontual gravada no histórico imutável com KPIs atualizados
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckInResultResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /schedules:
+    get:
+      tags: [Schedules]
+      summary: Listar cronogramas cíclicos (todos ou filtrados por plano/status)
+      parameters:
+        - name: planId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ScheduleStatus'
+      responses:
+        '200':
+          description: Lista de cronogramas cíclicos
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CyclicScheduleResponse'
+    post:
+      tags: [Schedules]
+      summary: Criar novo cronograma cíclico e projetar sessões futuras no calendário
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScheduleRequest'
+      responses:
+        '201':
+          description: Cronograma criado e sessões futuras projetadas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CyclicScheduleDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /schedules/{scheduleId}:
+    parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+    get:
+      tags: [Schedules]
+      summary: Obter configuração completa de um cronograma cíclico
+      responses:
+        '200':
+          description: Configuração completa do cronograma
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CyclicScheduleDetailResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Schedules]
+      summary: Atualizar ciclo, dias disponíveis, exceções ou horários padrão (reprojeta apenas PENDENTE futuro)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateScheduleRequest'
+      responses:
+        '200':
+          description: Cronograma atualizado e sessões futuras PENDENTE reprojetadas sem tocar no histórico
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CyclicScheduleDetailResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Schedules]
+      summary: Excluir cronograma sem histórico (409 Conflict se houver execuções históricas)
+      responses:
+        '204':
+          description: Cronograma excluído
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/HistoricalProtectionConflict'
+
+  /schedules/{scheduleId}/status:
+    parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+    patch:
+      tags: [Schedules]
+      summary: Ativar, pausar ou arquivar um cronograma cíclico
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  $ref: '#/components/schemas/ScheduleStatus'
+                referenceDate:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Status do cronograma atualizado preservando histórico passado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CyclicScheduleResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /sessions:
+    get:
+      tags: [Sessions]
+      summary: Consultar eventos do calendário em um intervalo de datas (estende projeção futura automaticamente)
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: planId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: scheduleId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: includePausedSchedules
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Eventos ordenados cronologicamente por plannedStartAt com flags de sobreposição de horário
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScheduledSessionResponse'
+
+  /sessions/{sessionId}/period:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    patch:
+      tags: [Sessions]
+      summary: Ajustar data/hora de início e fim de uma sessão futura PENDENTE específica
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plannedStartAt, plannedEndAt]
+              properties:
+                plannedStartAt:
+                  type: string
+                  format: date-time
+                plannedEndAt:
+                  type: string
+                  format: date-time
+      responses:
+        '200':
+          description: Período atualizado com detecção de conflito de horário (sem bloquear ou sobrescrever outros eventos)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduledSessionResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/HistoricalProtectionConflict'
+
+  /sessions/{sessionId}/complete:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [Sessions]
+      summary: Check-in de conclusão (CONCLUIDO) de uma sessão PENDENTE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteSessionRequest'
+      responses:
+        '200':
+          description: Sessão concluída, log imutável gravado e KPIs recalculados em tempo real
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckInResultResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/HistoricalProtectionConflict'
+
+  /sessions/{sessionId}/miss:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [Sessions]
+      summary: Tratar sessão PENDENTE como NAO_CONCLUIDO com 1 das 3 estratégias determinísticas
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MissSessionRequest'
+      responses:
+        '200':
+          description: Registro imutável gravado e projeção futura atualizada deterministicamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MissSessionResultResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/HistoricalProtectionConflict'
+
+  /today:
+    get:
+      tags: [Today]
+      summary: Obter payload completo da Tela do Dia (KPIs do plano em foco, eventos de hoje, pendências e próximo evento)
+      parameters:
+        - name: planId
+          in: query
+          required: false
+          description: Plano selecionado em foco para os 4 KPIs (default = plano ativo mais recente)
+          schema:
+            type: string
+            format: uuid
+        - name: scheduleId
+          in: query
+          required: false
+          description: Filtro opcional de agenda por cronograma específico
+          schema:
+            type: string
+            format: uuid
+        - name: scope
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/KpiScope'
+            default: PRINCIPAL
+        - name: referenceDate
+          in: query
+          required: false
+          description: Data local do dispositivo (YYYY-MM-DD); se omitida, derivada de timezone
+          schema:
+            type: string
+            format: date
+        - name: timezone
+          in: query
+          required: false
+          description: Fuso horário IANA local do usuário (ex. America/Sao_Paulo)
+          schema:
+            type: string
+            default: America/Sao_Paulo
+      responses:
+        '200':
+          description: Visão operacional do dia pronta para renderização mobile-first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodayDashboardResponse'
+
+  /plans/{planId}/history:
+    parameters:
+      - $ref: '#/components/parameters/PlanId'
+    get:
+      tags: [History]
+      summary: Consultar histórico imutável de execuções do plano (com filtros opcionais)
+      parameters:
+        - name: topicId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: scheduleId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: outcome
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ExecutionOutcome'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+      responses:
+        '200':
+          description: Página de registros históricos imutáveis ordenados por recordedAt DESC
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionLogPageResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  parameters:
+    PlanId:
+      name: planId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TopicId:
+      name: topicId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ScheduleId:
+      name: scheduleId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    ValidationError:
+      description: Erro de validação de entrada (RFC 7807 ProblemDetail)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+    NotFound:
+      description: Recurso não encontrado
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+    HistoricalProtectionConflict:
+      description: Operação bloqueada por proteção histórica ou estado terminal imutável
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+
+  schemas:
+    PlanStatus:
+      type: string
+      enum: [ATIVO, ARQUIVADO]
+    PlanOrigin:
+      type: string
+      enum: [MANUAL, AI_GENERATED]
+    ParetoBlock:
+      type: string
+      enum: [PRINCIPAL, BAIXO_RISCO]
+    TopicPriority:
+      type: string
+      enum: [ALTA, MEDIA, BAIXA]
+    TopicStatus:
+      type: string
+      enum: [NAO_INICIADO, EM_ANDAMENTO, DOMINADO]
+    ScheduleStatus:
+      type: string
+      enum: [ATIVO, PAUSADO, ARQUIVADO]
+    DayOfWeekIso:
+      type: string
+      enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+    CalendarExceptionType:
+      type: string
+      enum: [BLOCKED, AVAILABLE]
+    SessionStatus:
+      type: string
+      enum: [PENDENTE, CONCLUIDO, NAO_CONCLUIDO]
+    ExecutionSource:
+      type: string
+      enum: [SCHEDULED_SESSION, PUNCTUAL_STUDY]
+    ExecutionOutcome:
+      type: string
+      enum: [CONCLUIDO, NAO_CONCLUIDO]
+    RescheduleStrategy:
+      type: string
+      enum: [PUSH_QUEUE, REABSORB_CIRCULAR, KEEP_AS_IS]
+    KpiScope:
+      type: string
+      enum: [PRINCIPAL, CONSOLIDADO]
+
+    ProblemDetail:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+          example: HISTORICAL_DATA_PROTECTED
+        fieldErrors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+    CreatePlanRequest:
+      type: object
+      required: [title, targetExam]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        targetExam:
+          type: string
+          minLength: 1
+          maxLength: 160
+        topics:
+          type: array
+          description: Lista opcional de tópicos iniciais submetidos junto ao plano
+          items:
+            $ref: '#/components/schemas/CreateTopicRequest'
+
+    UpdatePlanRequest:
+      type: object
+      required: [title, targetExam]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        targetExam:
+          type: string
+          minLength: 1
+          maxLength: 160
+
+    CreateTopicRequest:
+      type: object
+      required: [block, subject, title, priority, recommendedAction, questionGoal]
+      properties:
+        block:
+          $ref: '#/components/schemas/ParetoBlock'
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 120
+        title:
+          type: string
+          minLength: 1
+          maxLength: 240
+        priority:
+          $ref: '#/components/schemas/TopicPriority'
+        displayOrder:
+          type: integer
+          minimum: 0
+        recommendedAction:
+          type: string
+          minLength: 1
+        questionGoal:
+          type: integer
+          minimum: 0
+
+    UpdateTopicRequest:
+      type: object
+      required: [block, subject, title, priority, displayOrder, recommendedAction, questionGoal, status]
+      properties:
+        block:
+          $ref: '#/components/schemas/ParetoBlock'
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 120
+        title:
+          type: string
+          minLength: 1
+          maxLength: 240
+        priority:
+          $ref: '#/components/schemas/TopicPriority'
+        displayOrder:
+          type: integer
+          minimum: 0
+        recommendedAction:
+          type: string
+          minLength: 1
+        questionGoal:
+          type: integer
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/TopicStatus'
+
+    PlanKpisResponse:
+      type: object
+      required:
+        - planId
+        - scope
+        - metaTotalQuestoes
+        - questoesRealizadas
+        - progressoGeralPercent
+        - mediaAcertosPercent
+        - hasAnsweredQuestions
+      properties:
+        planId:
+          type: string
+          format: uuid
+        scope:
+          $ref: '#/components/schemas/KpiScope'
+        metaTotalQuestoes:
+          type: integer
+          minimum: 0
+        questoesRealizadas:
+          type: integer
+          minimum: 0
+        progressoGeralPercent:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+        mediaAcertosPercent:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+        hasAnsweredQuestions:
+          type: boolean
+
+    StudyTopicResponse:
+      type: object
+      required:
+        - id
+        - planId
+        - block
+        - subject
+        - title
+        - priority
+        - displayOrder
+        - recommendedAction
+        - questionGoal
+        - status
+        - archived
+        - questionsDone
+        - questionsCorrect
+        - accuracyPercent
+        - hasAnsweredQuestions
+        - hasExecutionHistory
+      properties:
+        id:
+          type: string
+          format: uuid
+        planId:
+          type: string
+          format: uuid
+        block:
+          $ref: '#/components/schemas/ParetoBlock'
+        subject:
+          type: string
+        title:
+          type: string
+        priority:
+          $ref: '#/components/schemas/TopicPriority'
+        displayOrder:
+          type: integer
+        recommendedAction:
+          type: string
+        questionGoal:
+          type: integer
+        status:
+          $ref: '#/components/schemas/TopicStatus'
+        archived:
+          type: boolean
+        questionsDone:
+          type: integer
+          minimum: 0
+        questionsCorrect:
+          type: integer
+          minimum: 0
+        accuracyPercent:
+          type: number
+          format: double
+        hasAnsweredQuestions:
+          type: boolean
+        hasExecutionHistory:
+          type: boolean
+
+    StudyPlanSummaryResponse:
+      type: object
+      required: [id, title, targetExam, status, origin, createdAt, principalTopicsCount, lowRiskTopicsCount]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        targetExam:
+          type: string
+        status:
+          $ref: '#/components/schemas/PlanStatus'
+        origin:
+          $ref: '#/components/schemas/PlanOrigin'
+        createdAt:
+          type: string
+          format: date-time
+        principalTopicsCount:
+          type: integer
+        lowRiskTopicsCount:
+          type: integer
+
+    StudyPlanDetailResponse:
+      type: object
+      required: [id, title, targetExam, status, origin, createdAt, kpis, principalTopics, lowRiskTopics]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        targetExam:
+          type: string
+        status:
+          $ref: '#/components/schemas/PlanStatus'
+        origin:
+          $ref: '#/components/schemas/PlanOrigin'
+        createdAt:
+          type: string
+          format: date-time
+        kpis:
+          $ref: '#/components/schemas/PlanKpisResponse'
+        principalTopics:
+          type: array
+          description: Bloco Principal (Pareto 80/20) ordenado por impacto/prioridade e displayOrder
+          items:
+            $ref: '#/components/schemas/StudyTopicResponse'
+        lowRiskTopics:
+          type: array
+          description: Bloco Secundário (Baixo Risco / Consulta Pontual)
+          items:
+            $ref: '#/components/schemas/StudyTopicResponse'
+
+    SlotWindowDto:
+      type: object
+      required: [slotIndex, startTime, endTime]
+      properties:
+        slotIndex:
+          type: integer
+          minimum: 0
+        startTime:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+          example: '19:00'
+        endTime:
+          type: string
+          pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+          example: '20:30'
+        crossesMidnight:
+          type: boolean
+          default: false
+
+    CalendarExceptionDto:
+      type: object
+      required: [exceptionDate, exceptionType]
+      properties:
+        exceptionDate:
+          type: string
+          format: date
+        exceptionType:
+          $ref: '#/components/schemas/CalendarExceptionType'
+        reason:
+          type: string
+          maxLength: 160
+
+    CreateScheduleRequest:
+      type: object
+      required:
+        - planId
+        - name
+        - startDate
+        - timezone
+        - availableDaysOfWeek
+        - slotsPerDay
+        - slotWindows
+        - cycleTopicIds
+      properties:
+        planId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        startDate:
+          type: string
+          format: date
+        timezone:
+          type: string
+          example: America/Sao_Paulo
+        availableDaysOfWeek:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/DayOfWeekIso'
+        slotsPerDay:
+          type: integer
+          minimum: 1
+          maximum: 12
+        slotWindows:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/SlotWindowDto'
+        cycleTopicIds:
+          type: array
+          minItems: 1
+          description: Lista ordenada de IDs de tópicos pertencentes ao plano (permite repetição intencional de tópicos prioritários)
+          items:
+            type: string
+            format: uuid
+        calendarExceptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalendarExceptionDto'
+        projectionHorizonDays:
+          type: integer
+          minimum: 7
+          maximum: 90
+          default: 28
+
+    UpdateScheduleRequest:
+      type: object
+      required:
+        - name
+        - startDate
+        - timezone
+        - availableDaysOfWeek
+        - slotsPerDay
+        - slotWindows
+        - cycleTopicIds
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        startDate:
+          type: string
+          format: date
+        timezone:
+          type: string
+        availableDaysOfWeek:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/DayOfWeekIso'
+        slotsPerDay:
+          type: integer
+          minimum: 1
+          maximum: 12
+        slotWindows:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/SlotWindowDto'
+        cycleTopicIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+        calendarExceptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalendarExceptionDto'
+        projectionHorizonDays:
+          type: integer
+          minimum: 7
+          maximum: 90
+        referenceDate:
+          type: string
+          format: date
+
+    CyclicScheduleResponse:
+      type: object
+      required: [id, planId, planTitle, name, status, startDate, timezone, availableDaysOfWeek, slotsPerDay, activeSlotsCount]
+      properties:
+        id:
+          type: string
+          format: uuid
+        planId:
+          type: string
+          format: uuid
+        planTitle:
+          type: string
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/ScheduleStatus'
+        startDate:
+          type: string
+          format: date
+        timezone:
+          type: string
+        availableDaysOfWeek:
+          type: array
+          items:
+            $ref: '#/components/schemas/DayOfWeekIso'
+        slotsPerDay:
+          type: integer
+        activeSlotsCount:
+          type: integer
+
+    CyclicScheduleDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/CyclicScheduleResponse'
+        - type: object
+          required: [projectionHorizonDays, slotWindows, cycleSlots, calendarExceptions]
+          properties:
+            projectionHorizonDays:
+              type: integer
+            slotWindows:
+              type: array
+              items:
+                $ref: '#/components/schemas/SlotWindowDto'
+            cycleSlots:
+              type: array
+              items:
+                type: object
+                required: [slotOrder, topicId, subject, title, block, priority, status, eligibleForProjection]
+                properties:
+                  slotOrder:
+                    type: integer
+                  topicId:
+                    type: string
+                    format: uuid
+                  subject:
+                    type: string
+                  title:
+                    type: string
+                  block:
+                    $ref: '#/components/schemas/ParetoBlock'
+                  priority:
+                    $ref: '#/components/schemas/TopicPriority'
+                  status:
+                    $ref: '#/components/schemas/TopicStatus'
+                  eligibleForProjection:
+                    type: boolean
+            calendarExceptions:
+              type: array
+              items:
+                $ref: '#/components/schemas/CalendarExceptionDto'
+
+    ScheduledSessionResponse:
+      type: object
+      required:
+        - id
+        - planId
+        - scheduleId
+        - scheduleName
+        - topicId
+        - subject
+        - topicTitle
+        - block
+        - priority
+        - recommendedAction
+        - topicStatus
+        - questionGoal
+        - topicQuestionsDone
+        - topicQuestionsCorrect
+        - topicAccuracyPercent
+        - scheduledDate
+        - plannedStartAt
+        - plannedEndAt
+        - cycleRound
+        - isReabsorbed
+        - status
+        - hasTimeConflict
+        - conflictingSessionIds
+      properties:
+        id:
+          type: string
+          format: uuid
+        planId:
+          type: string
+          format: uuid
+        scheduleId:
+          type: string
+          format: uuid
+        scheduleName:
+          type: string
+        topicId:
+          type: string
+          format: uuid
+        subject:
+          type: string
+        topicTitle:
+          type: string
+        block:
+          $ref: '#/components/schemas/ParetoBlock'
+        priority:
+          $ref: '#/components/schemas/TopicPriority'
+        recommendedAction:
+          type: string
+        topicStatus:
+          $ref: '#/components/schemas/TopicStatus'
+        questionGoal:
+          type: integer
+        topicQuestionsDone:
+          type: integer
+        topicQuestionsCorrect:
+          type: integer
+        topicAccuracyPercent:
+          type: number
+          format: double
+        scheduledDate:
+          type: string
+          format: date
+        plannedStartAt:
+          type: string
+          format: date-time
+        plannedEndAt:
+          type: string
+          format: date-time
+        cycleRound:
+          type: integer
+        isReabsorbed:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/SessionStatus'
+        hasTimeConflict:
+          type: boolean
+        conflictingSessionIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        recentExecutions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExecutionLogResponse'
+
+    CompleteSessionRequest:
+      type: object
+      required: [actualStartAt, actualEndAt, questionsDone, questionsCorrect, resultingTopicStatus]
+      properties:
+        actualStartAt:
+          type: string
+          format: date-time
+        actualEndAt:
+          type: string
+          format: date-time
+        questionsDone:
+          type: integer
+          minimum: 0
+        questionsCorrect:
+          type: integer
+          minimum: 0
+        resultingTopicStatus:
+          type: string
+          enum: [EM_ANDAMENTO, DOMINADO]
+
+    PunctualCheckInRequest:
+      type: object
+      required: [actualStartAt, actualEndAt, questionsDone, questionsCorrect, resultingTopicStatus]
+      properties:
+        actualStartAt:
+          type: string
+          format: date-time
+        actualEndAt:
+          type: string
+          format: date-time
+        questionsDone:
+          type: integer
+          minimum: 0
+        questionsCorrect:
+          type: integer
+          minimum: 0
+        resultingTopicStatus:
+          type: string
+          enum: [EM_ANDAMENTO, DOMINADO]
+
+    MissSessionRequest:
+      type: object
+      required: [strategy]
+      properties:
+        strategy:
+          $ref: '#/components/schemas/RescheduleStrategy'
+        referenceDate:
+          type: string
+          format: date
+
+    ExecutionLogResponse:
+      type: object
+      required:
+        - id
+        - planId
+        - topicId
+        - topicSubject
+        - topicTitle
+        - topicBlock
+        - executionSource
+        - recordedAt
+        - outcome
+        - questionsDone
+        - questionsCorrect
+        - resultingTopicStatus
+      properties:
+        id:
+          type: string
+          format: uuid
+        planId:
+          type: string
+          format: uuid
+        scheduleId:
+          type: string
+          format: uuid
+          nullable: true
+        scheduleName:
+          type: string
+          nullable: true
+        scheduledSessionId:
+          type: string
+          format: uuid
+          nullable: true
+        topicId:
+          type: string
+          format: uuid
+        topicSubject:
+          type: string
+        topicTitle:
+          type: string
+        topicBlock:
+          $ref: '#/components/schemas/ParetoBlock'
+        executionSource:
+          $ref: '#/components/schemas/ExecutionSource'
+        plannedStartAt:
+          type: string
+          format: date-time
+          nullable: true
+        plannedEndAt:
+          type: string
+          format: date-time
+          nullable: true
+        actualStartAt:
+          type: string
+          format: date-time
+          nullable: true
+        actualEndAt:
+          type: string
+          format: date-time
+          nullable: true
+        recordedAt:
+          type: string
+          format: date-time
+        outcome:
+          $ref: '#/components/schemas/ExecutionOutcome'
+        questionsDone:
+          type: integer
+        questionsCorrect:
+          type: integer
+        rescheduleStrategy:
+          $ref: '#/components/schemas/RescheduleStrategy'
+          nullable: true
+        resultingTopicStatus:
+          $ref: '#/components/schemas/TopicStatus'
+
+    CheckInResultResponse:
+      type: object
+      required: [executionLog, updatedTopic, principalKpis, consolidatedKpis]
+      properties:
+        executionLog:
+          $ref: '#/components/schemas/ExecutionLogResponse'
+        updatedTopic:
+          $ref: '#/components/schemas/StudyTopicResponse'
+        principalKpis:
+          $ref: '#/components/schemas/PlanKpisResponse'
+        consolidatedKpis:
+          $ref: '#/components/schemas/PlanKpisResponse'
+
+    MissSessionResultResponse:
+      type: object
+      required: [executionLog, strategyApplied, affectedScheduleId, rescheduledSessions]
+      properties:
+        executionLog:
+          $ref: '#/components/schemas/ExecutionLogResponse'
+        strategyApplied:
+          $ref: '#/components/schemas/RescheduleStrategy'
+        affectedScheduleId:
+          type: string
+          format: uuid
+        rescheduledSessions:
+          type: array
+          description: Próximas sessões PENDENTE do cronograma afetado após aplicação determinística da estratégia
+          items:
+            $ref: '#/components/schemas/ScheduledSessionResponse'
+
+    TodayDashboardResponse:
+      type: object
+      required:
+        - referenceDate
+        - timezone
+        - activePlan
+        - kpis
+        - activeSchedules
+        - overdueSessions
+        - todaySessions
+      properties:
+        referenceDate:
+          type: string
+          format: date
+        timezone:
+          type: string
+        activePlan:
+          $ref: '#/components/schemas/StudyPlanSummaryResponse'
+          nullable: true
+        kpis:
+          $ref: '#/components/schemas/PlanKpisResponse'
+          nullable: true
+        activeSchedules:
+          type: array
+          items:
+            $ref: '#/components/schemas/CyclicScheduleResponse'
+        overdueSessions:
+          type: array
+          description: Sessões PENDENTE de datas anteriores em ordem cronológica (FR-019)
+          items:
+            $ref: '#/components/schemas/ScheduledSessionResponse'
+        todaySessions:
+          type: array
+          description: Sessões previstas para referenceDate ordenadas por plannedStartAt
+          items:
+            $ref: '#/components/schemas/ScheduledSessionResponse'
+        nextUpcomingSession:
+          $ref: '#/components/schemas/ScheduledSessionResponse'
+          nullable: true
+
+    ExecutionLogPageResponse:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExecutionLogResponse'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+
