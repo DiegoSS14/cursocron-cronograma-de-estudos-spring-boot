@@ -1,0 +1,15 @@
+{
+  "name": "cursocron",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "npm --prefix frontend run typecheck",
+    "test": "npm --prefix frontend run test",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
+    "prettier": "^3.10.3"
+  }
+}
