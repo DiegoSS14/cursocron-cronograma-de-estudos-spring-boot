@@ -374,7 +374,7 @@ paths:
           $ref: '#/components/responses/NotFound'
     put:
       tags: [Schedules]
-      summary: Atualizar ciclo, dias disponíveis, exceções ou horários padrão (reprojeta apenas PENDENTE futuro)
+      summary: Atualizar período (início/fim), filas diárias de slots integrados ou exceções de calendário (reprojeta apenas PENDENTE futuro)
       requestBody:
         required: true
         content:
@@ -435,7 +435,7 @@ paths:
   /sessions:
     get:
       tags: [Sessions]
-      summary: Consultar eventos do calendário em um intervalo de datas (estende projeção futura automaticamente)
+      summary: Consultar eventos do calendário em um intervalo de datas (somente leitura, sem projeção além de endDate)
       parameters:
         - name: from
           in: query
@@ -1007,13 +1007,10 @@ components:
           items:
             $ref: '#/components/schemas/StudyTopicResponse'
 
-    SlotWindowDto:
+    DaySlotRequestDto:
       type: object
-      required: [slotIndex, startTime, endTime]
+      required: [startTime, endTime, topicId]
       properties:
-        slotIndex:
-          type: integer
-          minimum: 0
         startTime:
           type: string
           pattern: '^([01]\d|2[0-3]):[0-5]\d$'
@@ -1025,6 +1022,70 @@ components:
         crossesMidnight:
           type: boolean
           default: false
+        topicId:
+          type: string
+          format: uuid
+
+    WeekDaySlotsRequestDto:
+      type: object
+      required: [dayOfWeek, slots]
+      properties:
+        dayOfWeek:
+          $ref: '#/components/schemas/DayOfWeekIso'
+        slots:
+          type: array
+          maxItems: 12
+          items:
+            $ref: '#/components/schemas/DaySlotRequestDto'
+
+    DaySlotTopicResponseDto:
+      type: object
+      required: [id, subject, title, block, priority, status, eligibleForProjection]
+      properties:
+        id:
+          type: string
+          format: uuid
+        subject:
+          type: string
+        title:
+          type: string
+        block:
+          $ref: '#/components/schemas/ParetoBlock'
+        priority:
+          $ref: '#/components/schemas/TopicPriority'
+        status:
+          $ref: '#/components/schemas/TopicStatus'
+        eligibleForProjection:
+          type: boolean
+
+    DaySlotResponseDto:
+      type: object
+      required: [position, startTime, endTime, crossesMidnight, topic]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+        startTime:
+          type: string
+          example: '19:00'
+        endTime:
+          type: string
+          example: '20:30'
+        crossesMidnight:
+          type: boolean
+        topic:
+          $ref: '#/components/schemas/DaySlotTopicResponseDto'
+
+    WeekDaySlotsResponseDto:
+      type: object
+      required: [dayOfWeek, slots]
+      properties:
+        dayOfWeek:
+          $ref: '#/components/schemas/DayOfWeekIso'
+        slots:
+          type: array
+          items:
+            $ref: '#/components/schemas/DaySlotResponseDto'
 
     CalendarExceptionDto:
       type: object
@@ -1038,6 +1099,10 @@ components:
         reason:
           type: string
           maxLength: 160
+        sourceDayOfWeek:
+          $ref: '#/components/schemas/DayOfWeekIso'
+          nullable: true
+          description: Obrigatório quando exceptionType=AVAILABLE em dia da semana sem slots configurados
 
     CreateScheduleRequest:
       type: object
@@ -1045,11 +1110,9 @@ components:
         - planId
         - name
         - startDate
+        - endDate
         - timezone
-        - availableDaysOfWeek
-        - slotsPerDay
-        - slotWindows
-        - cycleTopicIds
+        - weekDays
       properties:
         planId:
           type: string
@@ -1061,50 +1124,32 @@ components:
         startDate:
           type: string
           format: date
+        endDate:
+          type: string
+          format: date
+          description: Data fim inclusiva (startDate <= endDate <= startDate + 1 ano)
         timezone:
           type: string
           example: America/Sao_Paulo
-        availableDaysOfWeek:
+        weekDays:
           type: array
           minItems: 1
+          maxItems: 7
           items:
-            $ref: '#/components/schemas/DayOfWeekIso'
-        slotsPerDay:
-          type: integer
-          minimum: 1
-          maximum: 12
-        slotWindows:
-          type: array
-          minItems: 1
-          items:
-            $ref: '#/components/schemas/SlotWindowDto'
-        cycleTopicIds:
-          type: array
-          minItems: 1
-          description: Lista ordenada de IDs de tópicos pertencentes ao plano (permite repetição intencional de tópicos prioritários)
-          items:
-            type: string
-            format: uuid
+            $ref: '#/components/schemas/WeekDaySlotsRequestDto'
         calendarExceptions:
           type: array
           items:
             $ref: '#/components/schemas/CalendarExceptionDto'
-        projectionHorizonDays:
-          type: integer
-          minimum: 7
-          maximum: 90
-          default: 28
 
     UpdateScheduleRequest:
       type: object
       required:
         - name
         - startDate
+        - endDate
         - timezone
-        - availableDaysOfWeek
-        - slotsPerDay
-        - slotWindows
-        - cycleTopicIds
+        - weekDays
       properties:
         name:
           type: string
@@ -1113,43 +1158,29 @@ components:
         startDate:
           type: string
           format: date
+        endDate:
+          type: string
+          format: date
+          description: Data fim inclusiva (startDate <= endDate <= startDate + 1 ano)
         timezone:
           type: string
-        availableDaysOfWeek:
+        weekDays:
           type: array
           minItems: 1
+          maxItems: 7
           items:
-            $ref: '#/components/schemas/DayOfWeekIso'
-        slotsPerDay:
-          type: integer
-          minimum: 1
-          maximum: 12
-        slotWindows:
-          type: array
-          minItems: 1
-          items:
-            $ref: '#/components/schemas/SlotWindowDto'
-        cycleTopicIds:
-          type: array
-          minItems: 1
-          items:
-            type: string
-            format: uuid
+            $ref: '#/components/schemas/WeekDaySlotsRequestDto'
         calendarExceptions:
           type: array
           items:
             $ref: '#/components/schemas/CalendarExceptionDto'
-        projectionHorizonDays:
-          type: integer
-          minimum: 7
-          maximum: 90
         referenceDate:
           type: string
           format: date
 
     CyclicScheduleResponse:
       type: object
-      required: [id, planId, planTitle, name, status, startDate, timezone, availableDaysOfWeek, slotsPerDay, activeSlotsCount]
+      required: [id, planId, planTitle, name, status, startDate, endDate, timezone, weeklySlotsCount, warnings]
       properties:
         id:
           type: string
@@ -1166,52 +1197,30 @@ components:
         startDate:
           type: string
           format: date
+        endDate:
+          type: string
+          format: date
         timezone:
           type: string
-        availableDaysOfWeek:
+        weeklySlotsCount:
+          type: integer
+          minimum: 0
+        warnings:
           type: array
           items:
-            $ref: '#/components/schemas/DayOfWeekIso'
-        slotsPerDay:
-          type: integer
-        activeSlotsCount:
-          type: integer
+            type: string
+            example: END_DATE_IN_PAST
 
     CyclicScheduleDetailResponse:
       allOf:
         - $ref: '#/components/schemas/CyclicScheduleResponse'
         - type: object
-          required: [projectionHorizonDays, slotWindows, cycleSlots, calendarExceptions]
+          required: [weekDays, calendarExceptions]
           properties:
-            projectionHorizonDays:
-              type: integer
-            slotWindows:
+            weekDays:
               type: array
               items:
-                $ref: '#/components/schemas/SlotWindowDto'
-            cycleSlots:
-              type: array
-              items:
-                type: object
-                required: [slotOrder, topicId, subject, title, block, priority, status, eligibleForProjection]
-                properties:
-                  slotOrder:
-                    type: integer
-                  topicId:
-                    type: string
-                    format: uuid
-                  subject:
-                    type: string
-                  title:
-                    type: string
-                  block:
-                    $ref: '#/components/schemas/ParetoBlock'
-                  priority:
-                    $ref: '#/components/schemas/TopicPriority'
-                  status:
-                    $ref: '#/components/schemas/TopicStatus'
-                  eligibleForProjection:
-                    type: boolean
+                $ref: '#/components/schemas/WeekDaySlotsResponseDto'
             calendarExceptions:
               type: array
               items:
@@ -1446,7 +1455,7 @@ components:
 
     MissSessionResultResponse:
       type: object
-      required: [executionLog, strategyApplied, affectedScheduleId, rescheduledSessions]
+      required: [executionLog, strategyApplied, affectedScheduleId, rescheduledSessions, unplacedCount, noSlotAvailable]
       properties:
         executionLog:
           $ref: '#/components/schemas/ExecutionLogResponse'
@@ -1460,6 +1469,13 @@ components:
           description: Próximas sessões PENDENTE do cronograma afetado após aplicação determinística da estratégia
           items:
             $ref: '#/components/schemas/ScheduledSessionResponse'
+        unplacedCount:
+          type: integer
+          minimum: 0
+          description: Quantidade de sessões empurradas que excederam endDate e não foram recriadas (PUSH_QUEUE)
+        noSlotAvailable:
+          type: boolean
+          description: Indica que REABSORB_CIRCULAR não encontrou slot livre no modelo até endDate
 
     TodayDashboardResponse:
       type: object
