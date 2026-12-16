@@ -381,7 +381,7 @@ export default function CalendarPage() {
     setMissError(null);
     setFeedbackNotice(null);
     try {
-      await missSession(sessionId, {
+      const result = await missSession(sessionId, {
         strategy,
         referenceDate: getLocalReferenceDate(),
       });
@@ -392,9 +392,19 @@ export default function CalendarPage() {
           : strategy === "REABSORB_CIRCULAR"
             ? "Reabsorver no ciclo (Fila Circular)"
             : "Manter como está";
-      setFeedbackNotice(
-        `Sessão registrada como não concluída (${strategyLabel}). Histórico preservado e agenda atualizada.`
-      );
+      if (result.noSlotAvailable) {
+        setFeedbackNotice(
+          `Sessão registrada como não concluída (${strategyLabel}). Não houve slot livre disponível até a data fim do cronograma — agenda futura mantida sem alterações.`
+        );
+      } else if (result.unplacedCount > 0) {
+        setFeedbackNotice(
+          `Sessão registrada como não concluída (${strategyLabel}). Atenção: ${result.unplacedCount} item(ns) ficaram além da data fim do cronograma e não foram criados.`
+        );
+      } else {
+        setFeedbackNotice(
+          `Sessão registrada como não concluída (${strategyLabel}). Histórico preservado e agenda atualizada.`
+        );
+      }
       await fetchSessions();
     } catch (err) {
       setMissError(

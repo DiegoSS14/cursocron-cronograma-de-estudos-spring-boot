@@ -75,7 +75,7 @@ describe("MissedSessionModal", () => {
     expect(screen.getByText("Recomendado")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /reinsere o tópico no próximo slot livre ou ao final da volta atual/i
+        /reinsere o tópico no próximo slot livre até a data fim/i
       )
     ).toBeInTheDocument();
 
@@ -177,5 +177,41 @@ describe("MissedSessionModal", () => {
 
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onConfirm).toHaveBeenCalledWith(session.id, "KEEP_AS_IS");
+  });
+
+  it("displays endDate clamping notices for unplacedCount and noSlotAvailable", () => {
+    const session = buildSession();
+
+    const { rerender } = render(
+      <MissedSessionModal
+        open={true}
+        session={session}
+        submitting={false}
+        serverError={null}
+        limitNotice={{ unplacedCount: 2, noSlotAvailable: false }}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId("missed-session-limit-notice")).toHaveTextContent(
+      /2 item\(ns\) excederam a data fim do cronograma/i
+    );
+
+    rerender(
+      <MissedSessionModal
+        open={true}
+        session={session}
+        submitting={false}
+        serverError={null}
+        limitNotice={{ unplacedCount: 0, noSlotAvailable: true }}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId("missed-session-limit-notice")).toHaveTextContent(
+      /Não há slot livre disponível até a data fim do cronograma/i
+    );
   });
 });

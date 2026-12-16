@@ -1,12 +1,34 @@
 import { apiRequest } from "./client";
 import type {
+  CalendarExceptionDto,
   CreateScheduleRequest,
   CyclicScheduleDetailResponse,
   CyclicScheduleResponse,
+  DaySlotDto,
+  DaySlotResponse,
+  DaySlotTopicResponse,
   ScheduleStatus,
+  ScheduleWarningCode,
   UpdateScheduleRequest,
   UpdateScheduleStatusRequest,
+  WeekDaySlotsDto,
+  WeekDaySlotsResponse,
 } from "./types";
+
+export type {
+  CalendarExceptionDto,
+  CreateScheduleRequest,
+  CyclicScheduleDetailResponse,
+  CyclicScheduleResponse,
+  DaySlotDto,
+  DaySlotResponse,
+  DaySlotTopicResponse,
+  ScheduleWarningCode,
+  UpdateScheduleRequest,
+  UpdateScheduleStatusRequest,
+  WeekDaySlotsDto,
+  WeekDaySlotsResponse,
+};
 
 export function listSchedules(filters?: {
   planId?: string;

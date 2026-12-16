@@ -17,12 +17,18 @@ import type {
 import { formatDatePtBr, formatTimeRange } from "@/lib/date/formatters";
 import { missSessionRequestSchema } from "@/lib/validation/executionSchemas";
 
+export interface MissedSessionLimitNotice {
+  unplacedCount?: number;
+  noSlotAvailable?: boolean;
+}
+
 export interface MissedSessionModalProps {
   open: boolean;
   session: ScheduledSessionResponse | null;
   timezone?: string;
   submitting: boolean;
   serverError: string | null;
+  limitNotice?: MissedSessionLimitNotice | null;
   onClose: () => void;
   onConfirm: (sessionId: string, strategy: RescheduleStrategy) => Promise<void>;
 }
@@ -40,14 +46,14 @@ const STRATEGY_OPTIONS: StrategyOption[] = [
     value: "PUSH_QUEUE",
     title: "Empurrar fila (+1 dia)",
     description:
-      "Move a sessão pendente para o próximo dia/horário disponível deste cronograma e desloca toda a previsão futura pendente em cascata, pulando dias de folga.",
+      "Move a sessão pendente para o próximo dia/horário disponível deste cronograma e desloca toda a previsão futura pendente em cascata até a data fim, pulando dias de folga.",
     icon: FastForward,
   },
   {
     value: "REABSORB_CIRCULAR",
     title: "Reabsorver no ciclo (Fila Circular)",
     description:
-      "Registra esta sessão como não concluída e reinsere o tópico no próximo slot livre ou ao final da volta atual, mantendo intactas as datas já atribuídas na volta corrente.",
+      "Registra esta sessão como não concluída e reinsere o tópico no próximo slot livre até a data fim (ou mantém como está se não houver vaga no período), mantendo intactas as datas já atribuídas.",
     recommended: true,
     icon: RefreshCw,
   },
@@ -66,6 +72,7 @@ export function MissedSessionModal({
   timezone,
   submitting,
   serverError,
+  limitNotice,
   onClose,
   onConfirm,
 }: MissedSessionModalProps) {
@@ -258,6 +265,27 @@ export function MissedSessionModal({
               ou apagados.
             </span>
           </div>
+
+          {/* End-Date Clamping Feedback Notice (unplacedCount / noSlotAvailable) */}
+          {limitNotice &&
+          ((limitNotice.unplacedCount ?? 0) > 0 ||
+            limitNotice.noSlotAvailable) ? (
+            <div
+              role="status"
+              data-testid="missed-session-limit-notice"
+              className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-container px-3 py-2.5 text-xs text-warning-on-container"
+            >
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                {limitNotice.noSlotAvailable
+                  ? "Não há slot livre disponível até a data fim do cronograma. A sessão foi registrada como não concluída sem alterar os demais dias."
+                  : `${limitNotice.unplacedCount} item(ns) excederam a data fim do cronograma e não foram agendados fora do período.`}
+              </span>
+            </div>
+          ) : null}
 
           {/* Inline Validation / Server Error Alert */}
           {validationError || serverError ? (
