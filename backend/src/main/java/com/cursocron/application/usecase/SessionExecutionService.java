@@ -61,8 +61,14 @@ public class SessionExecutionService {
 
     public record MissSessionCommand(
             RescheduleStrategy strategy,
-            LocalDate referenceDate
-    ) {}
+            LocalDate referenceDate,
+            OffsetDateTime plannedStartAt,
+            OffsetDateTime plannedEndAt
+    ) {
+        public MissSessionCommand(RescheduleStrategy strategy, LocalDate referenceDate) {
+            this(strategy, referenceDate, null, null);
+        }
+    }
 
     public record MissSessionResultView(
             StudyExecutionLog executionLog,
@@ -233,7 +239,9 @@ public class SessionExecutionService {
                 sessionId,
                 cmd.strategy(),
                 effectiveReferenceDate,
-                now
+                now,
+                cmd.plannedStartAt(),
+                cmd.plannedEndAt()
         );
 
         // 1. Update target session to NAO_CONCLUIDO (immutable terminal state)
@@ -248,6 +256,22 @@ public class SessionExecutionService {
         }
         if (!outcome.sessionsToCreateOrUpdate().isEmpty()) {
             sessionRepository.saveAll(outcome.sessionsToCreateOrUpdate());
+        }
+        if (outcome.updatedScheduleEndDate() != null) {
+            CyclicSchedule updatedSchedule = new CyclicSchedule(
+                    schedule.id(),
+                    schedule.planId(),
+                    schedule.name(),
+                    schedule.status(),
+                    schedule.startDate(),
+                    outcome.updatedScheduleEndDate(),
+                    schedule.timezone(),
+                    schedule.daySlots(),
+                    schedule.calendarExceptions(),
+                    schedule.createdAt(),
+                    now
+            );
+            scheduleRepository.save(updatedSchedule);
         }
 
         // 4. Reload remaining PENDENTE sessions of the affected schedule in chronological order
@@ -269,6 +293,40 @@ public class SessionExecutionService {
                 outcome.unplacedCount(),
                 outcome.noSlotAvailable()
         );
+    }
+
+    public ScheduledSessionView updateSessionTime(
+            UUID sessionId,
+            OffsetDateTime plannedStartAt,
+            OffsetDateTime plannedEndAt
+    ) {
+        if (plannedStartAt == null || plannedEndAt == null) {
+            throw new DomainValidationException(
+                    "plannedStartAt",
+                    "Horário de início e fim são obrigatórios."
+            );
+        }
+        if (!plannedEndAt.isAfter(plannedStartAt)) {
+            throw new DomainValidationException(
+                    "plannedEndAt",
+                    "O horário de fim deve ser posterior ao horário de início."
+            );
+        }
+
+        ScheduledSession existing = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Sessão agendada não encontrada: " + sessionId));
+
+        if (existing.status() != SessionStatus.PENDENTE) {
+            throw new HistoricalDataProtectedException(
+                    "Apenas sessões com status PENDENTE podem ter o horário alterado."
+            );
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        ScheduledSession updated = existing.withPeriod(plannedStartAt.toLocalDate(), plannedStartAt, plannedEndAt, now);
+        ScheduledSession saved = sessionRepository.save(updated);
+
+        return scheduleManagementService.enrichSessionsWithConflicts(List.of(saved)).get(0);
     }
 
     @Transactional

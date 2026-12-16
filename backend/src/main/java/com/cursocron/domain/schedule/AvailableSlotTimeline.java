@@ -34,6 +34,23 @@ public final class AvailableSlotTimeline {
             LocalDate fromDate,
             LocalDate toDate
     ) {
+        return generate(schedule, fromDate, toDate, true);
+    }
+
+    public static List<SlotOccurrence> generateUnclamped(
+            CyclicSchedule schedule,
+            LocalDate fromDate,
+            LocalDate toDate
+    ) {
+        return generate(schedule, fromDate, toDate, false);
+    }
+
+    private static List<SlotOccurrence> generate(
+            CyclicSchedule schedule,
+            LocalDate fromDate,
+            LocalDate toDate,
+            boolean clampToEndDate
+    ) {
         Objects.requireNonNull(schedule, "schedule must not be null");
         Objects.requireNonNull(fromDate, "fromDate must not be null");
         Objects.requireNonNull(toDate, "toDate must not be null");
@@ -45,7 +62,7 @@ public final class AvailableSlotTimeline {
         LocalDate effectiveStart = fromDate.isBefore(schedule.startDate())
                 ? schedule.startDate()
                 : fromDate;
-        LocalDate effectiveEnd = toDate.isAfter(schedule.endDate())
+        LocalDate effectiveEnd = (clampToEndDate && toDate.isAfter(schedule.endDate()))
                 ? schedule.endDate()
                 : toDate;
 
@@ -57,7 +74,9 @@ public final class AvailableSlotTimeline {
         List<SlotOccurrence> occurrences = new ArrayList<>();
 
         for (LocalDate current = effectiveStart; !current.isAfter(effectiveEnd); current = current.plusDays(1)) {
-            List<DaySlot> daySlots = schedule.slotsFor(current);
+            List<DaySlot> daySlots = clampToEndDate
+                    ? schedule.slotsFor(current)
+                    : schedule.slotsForUnclamped(current);
             if (daySlots.isEmpty()) {
                 continue;
             }

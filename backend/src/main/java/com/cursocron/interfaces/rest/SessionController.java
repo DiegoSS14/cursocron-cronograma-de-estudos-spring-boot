@@ -84,8 +84,23 @@ public class SessionController {
             @PathVariable UUID sessionId,
             @Valid @RequestBody MissSessionRequest req
     ) {
-        MissSessionCommand cmd = new MissSessionCommand(req.strategy(), req.referenceDate());
+        MissSessionCommand cmd = new MissSessionCommand(
+                req.strategy(),
+                req.referenceDate(),
+                req.plannedStartAt(),
+                req.plannedEndAt()
+        );
         return MissSessionResultResponse.from(sessionExecutionService.missSession(sessionId, cmd));
+    }
+
+    @PatchMapping("/{sessionId}/time")
+    public ScheduledSessionResponse updateSessionTime(
+            @PathVariable UUID sessionId,
+            @Valid @RequestBody UpdateSessionPeriodRequest req
+    ) {
+        return ScheduledSessionResponse.from(
+                sessionExecutionService.updateSessionTime(sessionId, req.plannedStartAt(), req.plannedEndAt())
+        );
     }
 }
 

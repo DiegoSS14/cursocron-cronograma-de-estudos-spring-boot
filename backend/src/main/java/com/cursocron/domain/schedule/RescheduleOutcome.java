@@ -3,6 +3,7 @@ package com.cursocron.domain.schedule;
 import com.cursocron.domain.model.ScheduledSession;
 import com.cursocron.domain.model.StudyExecutionLog;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -13,7 +14,8 @@ public record RescheduleOutcome(
         List<UUID> sessionsToRemove,
         List<ScheduledSession> sessionsToCreateOrUpdate,
         int unplacedCount,
-        boolean noSlotAvailable
+        boolean noSlotAvailable,
+        LocalDate updatedScheduleEndDate
 ) {
 
     public RescheduleOutcome(
@@ -22,7 +24,18 @@ public record RescheduleOutcome(
             List<UUID> sessionsToRemove,
             List<ScheduledSession> sessionsToCreateOrUpdate
     ) {
-        this(closedSession, immutableLogEntry, sessionsToRemove, sessionsToCreateOrUpdate, 0, false);
+        this(closedSession, immutableLogEntry, sessionsToRemove, sessionsToCreateOrUpdate, 0, false, null);
+    }
+
+    public RescheduleOutcome(
+            ScheduledSession closedSession,
+            StudyExecutionLog immutableLogEntry,
+            List<UUID> sessionsToRemove,
+            List<ScheduledSession> sessionsToCreateOrUpdate,
+            int unplacedCount,
+            boolean noSlotAvailable
+    ) {
+        this(closedSession, immutableLogEntry, sessionsToRemove, sessionsToCreateOrUpdate, unplacedCount, noSlotAvailable, null);
     }
 
     public RescheduleOutcome {

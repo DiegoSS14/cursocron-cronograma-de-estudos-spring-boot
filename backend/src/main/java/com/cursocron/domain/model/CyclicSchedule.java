@@ -197,6 +197,17 @@ public record CyclicSchedule(
         if (date == null || date.isBefore(startDate) || date.isAfter(endDate)) {
             return List.of();
         }
+        return slotsForInternal(date);
+    }
+
+    public List<DaySlot> slotsForUnclamped(LocalDate date) {
+        if (date == null || date.isBefore(startDate)) {
+            return List.of();
+        }
+        return slotsForInternal(date);
+    }
+
+    private List<DaySlot> slotsForInternal(LocalDate date) {
         for (ScheduleCalendarException exception : calendarExceptions) {
             if (exception.exceptionDate().equals(date)) {
                 if (exception.exceptionType() == CalendarExceptionType.BLOCKED) {

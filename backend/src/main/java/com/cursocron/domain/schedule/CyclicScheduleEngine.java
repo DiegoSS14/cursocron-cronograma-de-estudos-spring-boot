@@ -31,7 +31,7 @@ public interface CyclicScheduleEngine {
      * REABSORB_CIRCULAR ou KEEP_AS_IS) sobre uma sessão PENDENTE individual,
      * sem modificar nenhum registro passado e sem afetar outros cronogramas.
      */
-    RescheduleOutcome applyMissedSessionStrategy(
+    default RescheduleOutcome applyMissedSessionStrategy(
             CyclicSchedule schedule,
             List<StudyTopic> planTopics,
             List<ScheduledSession> scheduleSessions,
@@ -39,6 +39,30 @@ public interface CyclicScheduleEngine {
             RescheduleStrategy strategy,
             LocalDate referenceDate,
             OffsetDateTime now
+    ) {
+        return applyMissedSessionStrategy(
+                schedule,
+                planTopics,
+                scheduleSessions,
+                targetSessionId,
+                strategy,
+                referenceDate,
+                now,
+                null,
+                null
+        );
+    }
+
+    RescheduleOutcome applyMissedSessionStrategy(
+            CyclicSchedule schedule,
+            List<StudyTopic> planTopics,
+            List<ScheduledSession> scheduleSessions,
+            UUID targetSessionId,
+            RescheduleStrategy strategy,
+            LocalDate referenceDate,
+            OffsetDateTime now,
+            OffsetDateTime customPlannedStartAt,
+            OffsetDateTime customPlannedEndAt
     );
 
     /**
