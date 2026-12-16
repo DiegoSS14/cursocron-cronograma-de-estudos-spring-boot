@@ -33,17 +33,11 @@ public class CyclicScheduleJpaEntity {
     @Column(name = "start_date", nullable = false)
     private LocalDate startDate;
 
+    @Column(name = "end_date", nullable = false)
+    private LocalDate endDate;
+
     @Column(name = "timezone", nullable = false, length = 64)
     private String timezone;
-
-    @Column(name = "available_days_mask", nullable = false)
-    private short availableDaysMask;
-
-    @Column(name = "slots_per_day", nullable = false)
-    private int slotsPerDay;
-
-    @Column(name = "projection_horizon_days", nullable = false)
-    private int projectionHorizonDays;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
@@ -60,10 +54,8 @@ public class CyclicScheduleJpaEntity {
             String name,
             ScheduleStatus status,
             LocalDate startDate,
+            LocalDate endDate,
             String timezone,
-            short availableDaysMask,
-            int slotsPerDay,
-            int projectionHorizonDays,
             OffsetDateTime createdAt,
             OffsetDateTime updatedAt
     ) {
@@ -72,10 +64,8 @@ public class CyclicScheduleJpaEntity {
         this.name = name;
         this.status = status;
         this.startDate = startDate;
+        this.endDate = endDate;
         this.timezone = timezone;
-        this.availableDaysMask = availableDaysMask;
-        this.slotsPerDay = slotsPerDay;
-        this.projectionHorizonDays = projectionHorizonDays;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
     }
@@ -100,20 +90,12 @@ public class CyclicScheduleJpaEntity {
         return startDate;
     }
 
+    public LocalDate getEndDate() {
+        return endDate;
+    }
+
     public String getTimezone() {
         return timezone;
-    }
-
-    public short getAvailableDaysMask() {
-        return availableDaysMask;
-    }
-
-    public int getSlotsPerDay() {
-        return slotsPerDay;
-    }
-
-    public int getProjectionHorizonDays() {
-        return projectionHorizonDays;
     }
 
     public OffsetDateTime getCreatedAt() {
@@ -124,4 +106,3 @@ public class CyclicScheduleJpaEntity {
         return updatedAt;
     }
 }
-

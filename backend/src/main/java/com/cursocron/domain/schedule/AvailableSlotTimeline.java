@@ -1,20 +1,20 @@
 package com.cursocron.domain.schedule;
 
 import com.cursocron.domain.model.CyclicSchedule;
-import com.cursocron.domain.model.ScheduleSlotWindow;
+import com.cursocron.domain.model.DaySlot;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
 /**
  * Generates the deterministic chronological sequence of available calendar slots
- * for a given {@link CyclicSchedule} over an inclusive date range.
+ * for a given {@link CyclicSchedule} over an inclusive date range, strictly
+ * clamped within {@code [schedule.startDate(), schedule.endDate()]}.
  */
 public final class AvailableSlotTimeline {
 
@@ -22,7 +22,8 @@ public final class AvailableSlotTimeline {
             LocalDate scheduledDate,
             int slotIndex,
             OffsetDateTime plannedStartAt,
-            OffsetDateTime plannedEndAt
+            OffsetDateTime plannedEndAt,
+            DaySlot daySlot
     ) {}
 
     private AvailableSlotTimeline() {
@@ -44,26 +45,26 @@ public final class AvailableSlotTimeline {
         LocalDate effectiveStart = fromDate.isBefore(schedule.startDate())
                 ? schedule.startDate()
                 : fromDate;
+        LocalDate effectiveEnd = toDate.isAfter(schedule.endDate())
+                ? schedule.endDate()
+                : toDate;
 
-        if (toDate.isBefore(effectiveStart)) {
+        if (effectiveEnd.isBefore(effectiveStart)) {
             return List.of();
         }
-
-        List<ScheduleSlotWindow> orderedWindows = schedule.slotWindows().stream()
-                .sorted(Comparator.comparingInt(ScheduleSlotWindow::slotIndex))
-                .toList();
 
         ZoneId zoneId = schedule.timezone();
         List<SlotOccurrence> occurrences = new ArrayList<>();
 
-        for (LocalDate current = effectiveStart; !current.isAfter(toDate); current = current.plusDays(1)) {
-            if (!schedule.isDateAvailable(current)) {
+        for (LocalDate current = effectiveStart; !current.isAfter(effectiveEnd); current = current.plusDays(1)) {
+            List<DaySlot> daySlots = schedule.slotsFor(current);
+            if (daySlots.isEmpty()) {
                 continue;
             }
-            for (ScheduleSlotWindow window : orderedWindows) {
-                ZonedDateTime startZdt = ZonedDateTime.of(current, window.startTime(), zoneId);
-                LocalDate endDate = window.crossesMidnight() ? current.plusDays(1) : current;
-                ZonedDateTime endZdt = ZonedDateTime.of(endDate, window.endTime(), zoneId);
+            for (DaySlot slot : daySlots) {
+                ZonedDateTime startZdt = ZonedDateTime.of(current, slot.startTime(), zoneId);
+                LocalDate slotEndDate = slot.crossesMidnight() ? current.plusDays(1) : current;
+                ZonedDateTime endZdt = ZonedDateTime.of(slotEndDate, slot.endTime(), zoneId);
 
                 OffsetDateTime plannedStartAt = startZdt.toOffsetDateTime();
                 OffsetDateTime plannedEndAt = endZdt.toOffsetDateTime();
@@ -74,9 +75,10 @@ public final class AvailableSlotTimeline {
 
                 occurrences.add(new SlotOccurrence(
                         current,
-                        window.slotIndex(),
+                        slot.position(),
                         plannedStartAt,
-                        plannedEndAt
+                        plannedEndAt,
+                        slot
                 ));
             }
         }
@@ -84,4 +86,3 @@ public final class AvailableSlotTimeline {
         return List.copyOf(occurrences);
     }
 }
-

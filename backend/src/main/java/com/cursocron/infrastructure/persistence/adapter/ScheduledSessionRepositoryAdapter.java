@@ -153,6 +153,15 @@ public class ScheduledSessionRepositoryAdapter implements ScheduledSessionReposi
     }
 
     @Override
+    public void deletePendingByScheduleIdAfterDate(UUID scheduleId, LocalDate maxDateInclusive) {
+        jpaRepository.deleteByScheduleIdAndStatusAndScheduledDateGreaterThan(
+                scheduleId,
+                SessionStatus.PENDENTE,
+                maxDateInclusive
+        );
+    }
+
+    @Override
     public void deletePendingByScheduleIdAndIds(UUID scheduleId, Collection<UUID> sessionIds) {
         if (sessionIds == null || sessionIds.isEmpty()) {
             return;

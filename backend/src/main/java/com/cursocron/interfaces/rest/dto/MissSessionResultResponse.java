@@ -10,7 +10,9 @@ public record MissSessionResultResponse(
         ExecutionLogResponse executionLog,
         RescheduleStrategy strategyApplied,
         UUID affectedScheduleId,
-        List<ScheduledSessionResponse> rescheduledSessions
+        List<ScheduledSessionResponse> rescheduledSessions,
+        int unplacedCount,
+        boolean noSlotAvailable
 ) {
     public static MissSessionResultResponse from(MissSessionResultView view) {
         return new MissSessionResultResponse(
@@ -19,7 +21,9 @@ public record MissSessionResultResponse(
                 view.affectedScheduleId(),
                 view.rescheduledSessions().stream()
                         .map(ScheduledSessionResponse::from)
-                        .toList()
+                        .toList(),
+                view.unplacedCount(),
+                view.noSlotAvailable()
         );
     }
 }

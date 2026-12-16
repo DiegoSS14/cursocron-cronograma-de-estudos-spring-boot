@@ -86,6 +86,19 @@ public interface ScheduledSessionSpringDataRepository extends JpaRepository<Sche
             DELETE FROM ScheduledSessionJpaEntity s
             WHERE s.scheduleId = :scheduleId
               AND s.status = :status
+              AND s.scheduledDate > :maxDateInclusive
+            """)
+    void deleteByScheduleIdAndStatusAndScheduledDateGreaterThan(
+            @Param("scheduleId") UUID scheduleId,
+            @Param("status") SessionStatus status,
+            @Param("maxDateInclusive") LocalDate maxDateInclusive
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            DELETE FROM ScheduledSessionJpaEntity s
+            WHERE s.scheduleId = :scheduleId
+              AND s.status = :status
               AND s.id IN :ids
             """)
     void deleteByScheduleIdAndStatusAndIdIn(

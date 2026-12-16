@@ -38,7 +38,6 @@ import java.util.UUID;
 public class TodayDashboardService {
 
     private static final String DEFAULT_TIMEZONE = "America/Sao_Paulo";
-    private static final int LOOKAHEAD_EXTENSION_DAYS = 28;
 
     public record TodayDashboardView(
             LocalDate referenceDate,
@@ -80,7 +79,7 @@ public class TodayDashboardService {
         this.clock = clock;
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public TodayDashboardView getTodayDashboard(
             UUID planId,
             UUID scheduleId,
@@ -105,13 +104,6 @@ public class TodayDashboardService {
         if (scheduleId != null && scheduleRepository.findById(scheduleId).isEmpty()) {
             throw new ResourceNotFoundException("Cronograma cíclico não encontrado: " + scheduleId);
         }
-
-        // Lazy projection extension so today and next upcoming session are always materialized
-        scheduleManagementService.extendActiveSchedulesUpTo(
-                effectiveReferenceDate.plusDays(LOOKAHEAD_EXTENSION_DAYS),
-                null,
-                scheduleId
-        );
 
         List<ScheduleSummaryView> activeSchedules =
                 scheduleManagementService.listSchedules(null, ScheduleStatus.ATIVO);

@@ -32,6 +32,9 @@ public class ScheduleCalendarExceptionJpaEntity {
     @Column(name = "reason", length = 160)
     private String reason;
 
+    @Column(name = "source_day_of_week")
+    private Short sourceDayOfWeek;
+
     protected ScheduleCalendarExceptionJpaEntity() {
     }
 
@@ -40,13 +43,15 @@ public class ScheduleCalendarExceptionJpaEntity {
             UUID scheduleId,
             LocalDate exceptionDate,
             CalendarExceptionType exceptionType,
-            String reason
+            String reason,
+            Short sourceDayOfWeek
     ) {
         this.id = id;
         this.scheduleId = scheduleId;
         this.exceptionDate = exceptionDate;
         this.exceptionType = exceptionType;
         this.reason = reason;
+        this.sourceDayOfWeek = sourceDayOfWeek;
     }
 
     public UUID getId() {
@@ -68,5 +73,8 @@ public class ScheduleCalendarExceptionJpaEntity {
     public String getReason() {
         return reason;
     }
-}
 
+    public Short getSourceDayOfWeek() {
+        return sourceDayOfWeek;
+    }
+}

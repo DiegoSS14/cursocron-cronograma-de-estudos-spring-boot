@@ -8,9 +8,9 @@ import com.cursocron.interfaces.rest.dto.CalendarExceptionDto;
 import com.cursocron.interfaces.rest.dto.CreateScheduleRequest;
 import com.cursocron.interfaces.rest.dto.CyclicScheduleDetailResponse;
 import com.cursocron.interfaces.rest.dto.CyclicScheduleResponse;
-import com.cursocron.interfaces.rest.dto.SlotWindowDto;
 import com.cursocron.interfaces.rest.dto.UpdateScheduleRequest;
 import com.cursocron.interfaces.rest.dto.UpdateScheduleStatusRequest;
+import com.cursocron.interfaces.rest.dto.WeekDaySlotsDto;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -25,7 +25,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -56,15 +55,12 @@ public class ScheduleController {
                 req.planId(),
                 req.name(),
                 req.startDate(),
+                req.endDate(),
                 req.timezone(),
-                EnumSet.copyOf(req.availableDaysOfWeek()),
-                req.slotsPerDay(),
-                req.slotWindows().stream().map(SlotWindowDto::toInput).toList(),
-                req.cycleTopicIds(),
+                req.weekDays().stream().map(WeekDaySlotsDto::toInput).toList(),
                 req.calendarExceptions() == null
                         ? List.of()
-                        : req.calendarExceptions().stream().map(CalendarExceptionDto::toInput).toList(),
-                req.projectionHorizonDays()
+                        : req.calendarExceptions().stream().map(CalendarExceptionDto::toInput).toList()
         );
         return CyclicScheduleDetailResponse.from(scheduleService.createSchedule(cmd));
     }
@@ -82,15 +78,12 @@ public class ScheduleController {
         UpdateScheduleCommand cmd = new UpdateScheduleCommand(
                 req.name(),
                 req.startDate(),
+                req.endDate(),
                 req.timezone(),
-                EnumSet.copyOf(req.availableDaysOfWeek()),
-                req.slotsPerDay(),
-                req.slotWindows().stream().map(SlotWindowDto::toInput).toList(),
-                req.cycleTopicIds(),
+                req.weekDays().stream().map(WeekDaySlotsDto::toInput).toList(),
                 req.calendarExceptions() == null
                         ? List.of()
                         : req.calendarExceptions().stream().map(CalendarExceptionDto::toInput).toList(),
-                req.projectionHorizonDays(),
                 req.referenceDate()
         );
         return CyclicScheduleDetailResponse.from(scheduleService.updateSchedule(scheduleId, cmd));
@@ -112,4 +105,3 @@ public class ScheduleController {
         scheduleService.deleteSchedule(scheduleId);
     }
 }
-

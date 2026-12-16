@@ -6,9 +6,16 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -18,30 +25,19 @@ public record CyclicSchedule(
         String name,
         ScheduleStatus status,
         LocalDate startDate,
+        LocalDate endDate,
         ZoneId timezone,
-        short availableDaysMask,
-        int slotsPerDay,
-        int projectionHorizonDays,
-        List<CycleSlot> cycleSlots,
-        List<ScheduleSlotWindow> slotWindows,
+        List<DaySlot> daySlots,
         List<ScheduleCalendarException> calendarExceptions,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt
 ) {
 
-    public record CycleSlot(UUID id, UUID topicId, int slotOrder) {
-        public CycleSlot {
-            if (id == null) {
-                throw new DomainValidationException("cycleSlots.id", "Identificador do slot do ciclo é obrigatório.");
-            }
-            if (topicId == null) {
-                throw new DomainValidationException("cycleSlots.topicId", "Tópico do slot do ciclo é obrigatório.");
-            }
-            if (slotOrder < 0) {
-                throw new DomainValidationException("cycleSlots.slotOrder", "Ordem do slot deve ser maior ou igual a zero.");
-            }
-        }
-    }
+    public static final int MAX_SLOTS_PER_DAY = 12;
+
+    private static final Comparator<DaySlot> CANONICAL_DAY_SLOT_ORDER = Comparator
+            .comparingInt((DaySlot slot) -> slot.dayOfWeek().getValue())
+            .thenComparingInt(DaySlot::position);
 
     public CyclicSchedule {
         if (id == null) {
@@ -63,77 +59,121 @@ public record CyclicSchedule(
         if (startDate == null) {
             throw new DomainValidationException("startDate", "Data de início do cronograma é obrigatória.");
         }
+        if (endDate == null) {
+            throw new DomainValidationException("endDate", "Data fim do cronograma é obrigatória.");
+        }
+        if (endDate.isBefore(startDate)) {
+            throw new DomainValidationException(
+                    "endDate",
+                    "Data fim do cronograma deve ser maior ou igual à data de início."
+            );
+        }
+        if (endDate.isAfter(startDate.plusYears(1))) {
+            throw new DomainValidationException(
+                    "endDate",
+                    "Data fim do cronograma não pode exceder 1 ano após a data de início."
+            );
+        }
         if (timezone == null) {
             throw new DomainValidationException("timezone", "Fuso horário IANA do cronograma é obrigatório.");
         }
-        if (availableDaysMask < 1 || availableDaysMask > 127) {
+
+        List<DaySlot> normalizedSlots = (daySlots == null ? List.<DaySlot>of() : daySlots).stream()
+                .map(slot -> {
+                    if (slot == null) {
+                        throw new DomainValidationException("weekDays", "Slot do dia não pode ser nulo.");
+                    }
+                    return slot;
+                })
+                .sorted(CANONICAL_DAY_SLOT_ORDER)
+                .toList();
+
+        if (status == ScheduleStatus.ATIVO && normalizedSlots.isEmpty()) {
             throw new DomainValidationException(
-                    "availableDaysOfWeek",
-                    "Informe ao menos um dia da semana disponível."
+                    "weekDays",
+                    "Um cronograma ativo deve possuir ao menos um slot configurado em ao menos um dia da semana."
             );
-        }
-        if (slotsPerDay < 1 || slotsPerDay > 12) {
-            throw new DomainValidationException(
-                    "slotsPerDay",
-                    "Quantidade de slots por dia deve estar entre 1 e 12."
-            );
-        }
-        if (projectionHorizonDays < 7 || projectionHorizonDays > 90) {
-            throw new DomainValidationException(
-                    "projectionHorizonDays",
-                    "Horizonte de projeção deve estar entre 7 e 90 dias."
-            );
-        }
-        cycleSlots = cycleSlots == null ? List.of() : List.copyOf(cycleSlots);
-        if (status == ScheduleStatus.ATIVO && cycleSlots.isEmpty()) {
-            throw new DomainValidationException(
-                    "cycleTopicIds",
-                    "Um cronograma ativo deve possuir ao menos um tópico configurado no ciclo."
-            );
-        }
-        Set<Integer> slotOrders = new HashSet<>();
-        for (CycleSlot slot : cycleSlots) {
-            if (!slotOrders.add(slot.slotOrder())) {
-                throw new DomainValidationException(
-                        "cycleSlots",
-                        "Posições de slotOrder no ciclo não podem se repetir."
-                );
-            }
         }
 
-        slotWindows = slotWindows == null ? List.of() : List.copyOf(slotWindows);
-        if (slotWindows.size() != slotsPerDay) {
-            throw new DomainValidationException(
-                    "slotWindows",
-                    "Deve existir exatamente uma janela de horário para cada slot do dia (0.." + (slotsPerDay - 1) + ")."
-            );
-        }
-        Set<Integer> windowIndices = new HashSet<>();
-        for (ScheduleSlotWindow window : slotWindows) {
-            if (window.slotIndex() < 0 || window.slotIndex() >= slotsPerDay) {
-                throw new DomainValidationException(
-                        "slotWindows",
-                        "slotIndex deve estar entre 0 e " + (slotsPerDay - 1) + "."
-                );
-            }
-            if (!windowIndices.add(window.slotIndex())) {
-                throw new DomainValidationException(
-                        "slotWindows",
-                        "Janelas de horário não podem repetir o mesmo slotIndex."
-                );
-            }
+        Map<DayOfWeek, List<DaySlot>> byDay = new EnumMap<>(DayOfWeek.class);
+        for (DaySlot slot : normalizedSlots) {
+            byDay.computeIfAbsent(slot.dayOfWeek(), ignored -> new ArrayList<>()).add(slot);
         }
 
-        calendarExceptions = calendarExceptions == null ? List.of() : List.copyOf(calendarExceptions);
+        Set<DayOfWeek> configuredDays = EnumSet.noneOf(DayOfWeek.class);
+        for (Map.Entry<DayOfWeek, List<DaySlot>> entry : byDay.entrySet()) {
+            DayOfWeek day = entry.getKey();
+            List<DaySlot> slotsForDay = entry.getValue();
+            if (!slotsForDay.isEmpty()) {
+                configuredDays.add(day);
+            }
+            if (slotsForDay.size() > MAX_SLOTS_PER_DAY) {
+                throw new DomainValidationException(
+                        "daySlots[" + day.getValue() + "]",
+                        "Cada dia da semana pode ter no máximo " + MAX_SLOTS_PER_DAY + " slots."
+                );
+            }
+
+            Set<Integer> positions = new HashSet<>();
+            for (DaySlot slot : slotsForDay) {
+                if (!positions.add(slot.position())) {
+                    throw new DomainValidationException(
+                            "daySlots[" + day.getValue() + "][" + slot.position() + "]",
+                            "Posições de slot no mesmo dia da semana não podem se repetir."
+                    );
+                }
+            }
+
+            for (int i = 0; i < slotsForDay.size(); i++) {
+                DaySlot first = slotsForDay.get(i);
+                for (int j = i + 1; j < slotsForDay.size(); j++) {
+                    DaySlot second = slotsForDay.get(j);
+                    if (first.overlapsSameDay(second)) {
+                        throw new DomainValidationException(
+                                "daySlots[" + day.getValue() + "][" + second.position() + "]",
+                                "Os slots nas posições " + first.position() + " e " + second.position()
+                                        + " possuem horários sobrepostos em " + day + "."
+                        );
+                    }
+                }
+            }
+        }
+        daySlots = List.copyOf(normalizedSlots);
+
+        List<ScheduleCalendarException> normalizedExceptions = calendarExceptions == null
+                ? List.of()
+                : List.copyOf(calendarExceptions);
         Set<LocalDate> exceptionDates = new HashSet<>();
-        for (ScheduleCalendarException exception : calendarExceptions) {
+        for (int i = 0; i < normalizedExceptions.size(); i++) {
+            ScheduleCalendarException exception = normalizedExceptions.get(i);
+            if (exception == null) {
+                throw new DomainValidationException("calendarExceptions", "Exceção de calendário não pode ser nula.");
+            }
             if (!exceptionDates.add(exception.exceptionDate())) {
                 throw new DomainValidationException(
                         "calendarExceptions",
                         "Não é permitido cadastrar duas exceções na mesma data."
                 );
             }
+            if (exception.exceptionType() == CalendarExceptionType.AVAILABLE) {
+                DayOfWeek exceptionWeekday = exception.exceptionDate().getDayOfWeek();
+                DayOfWeek sourceDay = exception.sourceDayOfWeek();
+                if (sourceDay == null) {
+                    if (!configuredDays.contains(exceptionWeekday)) {
+                        throw new DomainValidationException(
+                                "calendarExceptions[" + i + "].sourceDayOfWeek",
+                                "Dia de origem (sourceDayOfWeek) é obrigatório para exceção AVAILABLE em dia da semana sem slots."
+                        );
+                    }
+                } else if (!configuredDays.contains(sourceDay)) {
+                    throw new DomainValidationException(
+                            "calendarExceptions[" + i + "].sourceDayOfWeek",
+                            "Dia de origem (sourceDayOfWeek) deve apontar para um dia da semana que possua slots configurados."
+                    );
+                }
+            }
         }
+        calendarExceptions = normalizedExceptions;
 
         if (createdAt == null) {
             throw new DomainValidationException("createdAt", "Data de criação é obrigatória.");
@@ -143,38 +183,62 @@ public record CyclicSchedule(
         }
     }
 
-    public static short toBitmask(Set<DayOfWeek> days) {
-        if (days == null || days.isEmpty()) {
-            throw new DomainValidationException(
-                    "availableDaysOfWeek",
-                    "Informe ao menos um dia da semana disponível."
-            );
+    public List<DaySlot> slotsForDayOfWeek(DayOfWeek dayOfWeek) {
+        if (dayOfWeek == null) {
+            return List.of();
         }
-        int mask = 0;
-        for (DayOfWeek day : days) {
-            mask |= (1 << (day.getValue() - 1));
-        }
-        return (short) mask;
+        return daySlots.stream()
+                .filter(slot -> slot.dayOfWeek() == dayOfWeek)
+                .sorted(Comparator.comparingInt(DaySlot::position))
+                .toList();
     }
 
-    public Set<DayOfWeek> availableDaysOfWeek() {
-        EnumSet<DayOfWeek> result = EnumSet.noneOf(DayOfWeek.class);
-        for (DayOfWeek day : DayOfWeek.values()) {
-            if ((availableDaysMask & (1 << (day.getValue() - 1))) != 0) {
-                result.add(day);
+    public List<DaySlot> slotsFor(LocalDate date) {
+        if (date == null || date.isBefore(startDate) || date.isAfter(endDate)) {
+            return List.of();
+        }
+        for (ScheduleCalendarException exception : calendarExceptions) {
+            if (exception.exceptionDate().equals(date)) {
+                if (exception.exceptionType() == CalendarExceptionType.BLOCKED) {
+                    return List.of();
+                }
+                DayOfWeek effectiveDay = exception.sourceDayOfWeek() != null
+                        ? exception.sourceDayOfWeek()
+                        : date.getDayOfWeek();
+                return slotsForDayOfWeek(effectiveDay);
             }
+        }
+        return slotsForDayOfWeek(date.getDayOfWeek());
+    }
+
+    public boolean isActiveOn(LocalDate date) {
+        return !slotsFor(date).isEmpty();
+    }
+
+    public Set<DayOfWeek> configuredDaysOfWeek() {
+        EnumSet<DayOfWeek> result = EnumSet.noneOf(DayOfWeek.class);
+        for (DaySlot slot : daySlots) {
+            result.add(slot.dayOfWeek());
         }
         return result;
     }
 
-    public boolean isDateAvailable(LocalDate date) {
-        for (ScheduleCalendarException exception : calendarExceptions) {
-            if (exception.exceptionDate().equals(date)) {
-                return exception.exceptionType() == CalendarExceptionType.AVAILABLE;
+    public int weeklyOrdinalOf(DaySlot targetSlot) {
+        Objects.requireNonNull(targetSlot, "targetSlot must not be null");
+        for (int i = 0; i < daySlots.size(); i++) {
+            DaySlot current = daySlots.get(i);
+            if (current.dayOfWeek() == targetSlot.dayOfWeek() && current.position() == targetSlot.position()) {
+                return i;
             }
         }
-        int bit = 1 << (date.getDayOfWeek().getValue() - 1);
-        return (availableDaysMask & bit) != 0;
+        return 0;
+    }
+
+    public int cycleRoundForDate(LocalDate date) {
+        Objects.requireNonNull(date, "date must not be null");
+        LocalDate startWeekMonday = startDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        LocalDate targetWeekMonday = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        long weeks = ChronoUnit.WEEKS.between(startWeekMonday, targetWeekMonday);
+        return (int) Math.max(1L, weeks + 1L);
     }
 }
-

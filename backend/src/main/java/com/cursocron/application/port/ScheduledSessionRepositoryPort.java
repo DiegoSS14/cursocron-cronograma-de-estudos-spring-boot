@@ -45,6 +45,8 @@ public interface ScheduledSessionRepositoryPort {
 
     void deletePendingByScheduleIdFromDate(UUID scheduleId, LocalDate fromDate);
 
+    void deletePendingByScheduleIdAfterDate(UUID scheduleId, LocalDate maxDateInclusive);
+
     void deletePendingByScheduleIdAndIds(UUID scheduleId, Collection<UUID> sessionIds);
 
     void deleteByScheduleId(UUID scheduleId);

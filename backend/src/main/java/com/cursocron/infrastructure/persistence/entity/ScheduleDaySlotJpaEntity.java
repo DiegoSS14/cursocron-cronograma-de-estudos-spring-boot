@@ -9,8 +9,8 @@ import java.time.LocalTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "schedule_slot_windows")
-public class ScheduleSlotWindowJpaEntity {
+@Table(name = "schedule_day_slots")
+public class ScheduleDaySlotJpaEntity {
 
     @Id
     @Column(name = "id", nullable = false)
@@ -19,8 +19,11 @@ public class ScheduleSlotWindowJpaEntity {
     @Column(name = "schedule_id", nullable = false)
     private UUID scheduleId;
 
-    @Column(name = "slot_index", nullable = false)
-    private int slotIndex;
+    @Column(name = "day_of_week", nullable = false)
+    private short dayOfWeek;
+
+    @Column(name = "position", nullable = false)
+    private int position;
 
     @Column(name = "start_time", nullable = false)
     private LocalTime startTime;
@@ -31,23 +34,30 @@ public class ScheduleSlotWindowJpaEntity {
     @Column(name = "crosses_midnight", nullable = false)
     private boolean crossesMidnight;
 
-    protected ScheduleSlotWindowJpaEntity() {
+    @Column(name = "topic_id", nullable = false)
+    private UUID topicId;
+
+    protected ScheduleDaySlotJpaEntity() {
     }
 
-    public ScheduleSlotWindowJpaEntity(
+    public ScheduleDaySlotJpaEntity(
             UUID id,
             UUID scheduleId,
-            int slotIndex,
+            short dayOfWeek,
+            int position,
             LocalTime startTime,
             LocalTime endTime,
-            boolean crossesMidnight
+            boolean crossesMidnight,
+            UUID topicId
     ) {
         this.id = id;
         this.scheduleId = scheduleId;
-        this.slotIndex = slotIndex;
+        this.dayOfWeek = dayOfWeek;
+        this.position = position;
         this.startTime = startTime;
         this.endTime = endTime;
         this.crossesMidnight = crossesMidnight;
+        this.topicId = topicId;
     }
 
     public UUID getId() {
@@ -58,8 +68,12 @@ public class ScheduleSlotWindowJpaEntity {
         return scheduleId;
     }
 
-    public int getSlotIndex() {
-        return slotIndex;
+    public short getDayOfWeek() {
+        return dayOfWeek;
+    }
+
+    public int getPosition() {
+        return position;
     }
 
     public LocalTime getStartTime() {
@@ -72,6 +86,10 @@ public class ScheduleSlotWindowJpaEntity {
 
     public boolean isCrossesMidnight() {
         return crossesMidnight;
+    }
+
+    public UUID getTopicId() {
+        return topicId;
     }
 }
 
