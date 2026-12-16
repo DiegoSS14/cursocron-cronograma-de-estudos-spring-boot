@@ -16,6 +16,7 @@ import {
   listSessions,
   missSession,
   updateSessionPeriod,
+  updateSessionTime,
 } from "@/lib/api/sessions";
 import type {
   CreateScheduleRequest,
@@ -359,7 +360,7 @@ export default function CalendarPage() {
     setPeriodSubmitting(true);
     setPeriodError(null);
     try {
-      await updateSessionPeriod(sessionId, payload);
+      await updateSessionTime(sessionId, payload);
       setEditingSession(null);
       await fetchSessions();
     } catch (err) {
@@ -375,7 +376,8 @@ export default function CalendarPage() {
 
   async function handleConfirmMissSession(
     sessionId: string,
-    strategy: RescheduleStrategy
+    strategy: RescheduleStrategy,
+    customPeriod?: { plannedStartAt: string; plannedEndAt: string }
   ) {
     setMissingSession(true);
     setMissError(null);
@@ -384,14 +386,17 @@ export default function CalendarPage() {
       const result = await missSession(sessionId, {
         strategy,
         referenceDate: getLocalReferenceDate(),
+        ...(customPeriod ?? {}),
       });
       setSessionToMiss(null);
       const strategyLabel =
-        strategy === "PUSH_QUEUE"
-          ? "Empurrar fila (+1 dia)"
-          : strategy === "REABSORB_CIRCULAR"
-            ? "Reabsorver no ciclo (Fila Circular)"
-            : "Manter como está";
+        strategy === "MOVE_NEXT_DAY_CUSTOM_TIME"
+          ? "Jogar para o próximo dia (horário personalizado)"
+          : strategy === "PUSH_QUEUE"
+            ? "Empurrar fila (+1 dia)"
+            : strategy === "REABSORB_CIRCULAR"
+              ? "Reabsorver no ciclo (Fila Circular)"
+              : "Manter como está";
       if (result.noSlotAvailable) {
         setFeedbackNotice(
           `Sessão registrada como não concluída (${strategyLabel}). Não houve slot livre disponível até a data fim do cronograma — agenda futura mantida sem alterações.`

@@ -6,6 +6,7 @@ import type {
   MissSessionResultResponse,
   ScheduledSessionResponse,
   UpdateSessionPeriodRequest,
+  UpdateSessionTimeRequest,
 } from "./types";
 
 export interface ListSessionsParams {
@@ -35,6 +36,16 @@ export function updateSessionPeriod(
   payload: UpdateSessionPeriodRequest
 ): Promise<ScheduledSessionResponse> {
   return apiRequest<ScheduledSessionResponse>(`/sessions/${sessionId}/period`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export function updateSessionTime(
+  sessionId: string,
+  payload: UpdateSessionTimeRequest
+): Promise<ScheduledSessionResponse> {
+  return apiRequest<ScheduledSessionResponse>(`/sessions/${sessionId}/time`, {
     method: "PATCH",
     body: payload,
   });

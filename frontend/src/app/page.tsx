@@ -48,6 +48,8 @@ const STRATEGY_FEEDBACK_LABELS: Record<RescheduleStrategy, string> = {
     "Sessão registrada como não concluída. Tópico reabsorvido na fila circular sem alterar datas da volta atual.",
   KEEP_AS_IS:
     "Sessão registrada como não concluída no histórico imutável. Agenda futura mantida intacta.",
+  MOVE_NEXT_DAY_CUSTOM_TIME:
+    "Sessão registrada como não concluída e reagendada para o próximo dia no horário personalizado.",
 };
 
 function formatLongDatePtBr(isoDate: string): string {
@@ -298,7 +300,8 @@ export default function TodayPage() {
 
   async function handleConfirmMissSession(
     sessionId: string,
-    strategy: RescheduleStrategy
+    strategy: RescheduleStrategy,
+    customPeriod?: { plannedStartAt: string; plannedEndAt: string }
   ) {
     setMissingSession(true);
     setMissError(null);
@@ -306,6 +309,7 @@ export default function TodayPage() {
       const result = await missSession(sessionId, {
         strategy,
         referenceDate: dashboard?.referenceDate ?? getLocalReferenceDate(),
+        ...(customPeriod ?? {}),
       });
 
       setDashboard((prev) => {

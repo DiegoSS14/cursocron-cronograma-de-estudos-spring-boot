@@ -43,6 +43,7 @@ const STRATEGY_LABELS: Record<RescheduleStrategy, string> = {
   PUSH_QUEUE: "Empurrar fila (+1 dia)",
   REABSORB_CIRCULAR: "Reabsorver no ciclo (Fila Circular)",
   KEEP_AS_IS: "Manter como está",
+  MOVE_NEXT_DAY_CUSTOM_TIME: "Jogar para o próximo dia (horário personalizado)",
 };
 
 const TOPIC_STATUS_LABELS: Record<TopicStatus, string> = {
