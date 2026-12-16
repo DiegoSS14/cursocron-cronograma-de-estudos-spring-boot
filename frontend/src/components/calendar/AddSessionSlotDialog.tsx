@@ -14,7 +14,9 @@ interface AddSessionSlotDialogProps {
   selectedDate: string | null;
   schedules: CyclicScheduleResponse[];
   planDetailsById: Record<string, StudyPlanDetailResponse>;
-  onEnsurePlanDetail: (planId: string) => Promise<StudyPlanDetailResponse | null>;
+  onEnsurePlanDetail: (
+    planId: string
+  ) => Promise<StudyPlanDetailResponse | null>;
   submitting: boolean;
   serverError: string | null;
   onClose: () => void;
@@ -54,7 +56,10 @@ export function AddSessionSlotDialog({
     ? planDetailsById[selectedSchedule.planId]
     : undefined;
   const topics = planDetail
-    ? [...(planDetail.principalTopics ?? []), ...(planDetail.lowRiskTopics ?? [])]
+    ? [
+        ...(planDetail.principalTopics ?? []),
+        ...(planDetail.lowRiskTopics ?? []),
+      ]
     : [];
 
   useEffect(() => {

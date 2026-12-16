@@ -78,10 +78,13 @@ export function reopenSession(
   sessionId: string,
   payload?: ReopenSessionRequest
 ): Promise<ReopenSessionResultResponse> {
-  return apiRequest<ReopenSessionResultResponse>(`/sessions/${sessionId}/reopen`, {
-    method: "POST",
-    body: payload ?? {},
-  });
+  return apiRequest<ReopenSessionResultResponse>(
+    `/sessions/${sessionId}/reopen`,
+    {
+      method: "POST",
+      body: payload ?? {},
+    }
+  );
 }
 
 export function deleteSession(sessionId: string): Promise<void> {

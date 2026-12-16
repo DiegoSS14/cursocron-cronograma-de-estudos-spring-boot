@@ -14,7 +14,12 @@ import {
 } from "lucide-react";
 import { recordPunctualCheckIn } from "@/lib/api/history";
 import { getPlanDetail, listPlans } from "@/lib/api/plans";
-import { completeSession, deleteSession, missSession, reopenSession } from "@/lib/api/sessions";
+import {
+  completeSession,
+  deleteSession,
+  missSession,
+  reopenSession,
+} from "@/lib/api/sessions";
 import { getTodayDashboard } from "@/lib/api/today";
 import type {
   CompleteSessionRequest,
@@ -217,9 +222,7 @@ export default function TodayPage() {
       void loadDashboard({ scope });
     } catch (err) {
       setActionHint(
-        err instanceof Error
-          ? err.message
-          : "Não foi possível excluir o slot."
+        err instanceof Error ? err.message : "Não foi possível excluir o slot."
       );
     }
   }
