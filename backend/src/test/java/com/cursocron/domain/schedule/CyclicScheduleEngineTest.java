@@ -3,10 +3,9 @@ package com.cursocron.domain.schedule;
 import com.cursocron.domain.exception.DomainValidationException;
 import com.cursocron.domain.model.CalendarExceptionType;
 import com.cursocron.domain.model.CyclicSchedule;
-import com.cursocron.domain.model.CyclicSchedule.CycleSlot;
+import com.cursocron.domain.model.DaySlot;
 import com.cursocron.domain.model.ParetoBlock;
 import com.cursocron.domain.model.ScheduleCalendarException;
-import com.cursocron.domain.model.ScheduleSlotWindow;
 import com.cursocron.domain.model.ScheduleStatus;
 import com.cursocron.domain.model.ScheduledSession;
 import com.cursocron.domain.model.SessionStatus;
@@ -27,7 +26,6 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,24 +49,20 @@ class CyclicScheduleEngineTest {
     }
 
     @Test
-    @DisplayName("Deve projetar rotação determinística multi-slots respeitando available_days_mask")
-    void shouldProjectDeterministicMultiSlotRotationRespectingAvailableDaysMask() {
+    @DisplayName("US3: Deve projetar modelo semanal fixo por dia da semana tratando dias vazios como indisponíveis e derivando cycleRound e cyclePosition")
+    void shouldProjectFixedWeeklyPerDaySlotsIgnoringEmptyDaysWithDeterministicRoundAndPosition() {
         StudyTopic topicA = createTopic("Direito Adm", "Atos Administrativos", TopicStatus.NAO_INICIADO, false);
         StudyTopic topicB = createTopic("Português", "Interpretação", TopicStatus.EM_ANDAMENTO, false);
         StudyTopic topicC = createTopic("TI", "SQL e Modelagem", TopicStatus.NAO_INICIADO, false);
 
-        // Monday (2026-12-14), Wednesday (2026-12-16), Friday (2026-12-18) — 2 slots/day
+        // Monday: 1 slot (19:00-20:30, A); Saturday: 2 slots (08:00-09:30, B; 10:00-11:30, C); other days empty
         CyclicSchedule schedule = buildSchedule(
                 LocalDate.of(2026, 12, 14),
-                Set.of(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY),
+                LocalDate.of(2026, 12, 27), // 2 full weeks
                 List.of(
-                        new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(8, 0), LocalTime.of(9, 30), false),
-                        new ScheduleSlotWindow(UUID.randomUUID(), 1, LocalTime.of(19, 0), LocalTime.of(20, 30), false)
-                ),
-                List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2)
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 30), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.SATURDAY, 0, LocalTime.of(8, 0), LocalTime.of(9, 30), false, topicB.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.SATURDAY, 1, LocalTime.of(10, 0), LocalTime.of(11, 30), false, topicC.id())
                 ),
                 List.of()
         );
@@ -78,7 +72,7 @@ class CyclicScheduleEngineTest {
                 List.of(topicA, topicB, topicC),
                 List.of(),
                 LocalDate.of(2026, 12, 14),
-                LocalDate.of(2026, 12, 20)
+                LocalDate.of(2027, 3, 1) // beyond endDate -> must clamp at 2026-12-27!
         );
 
         List<ScheduledSession> secondRun = engine.projectFutureSessions(
@@ -86,22 +80,23 @@ class CyclicScheduleEngineTest {
                 List.of(topicA, topicB, topicC),
                 List.of(),
                 LocalDate.of(2026, 12, 14),
-                LocalDate.of(2026, 12, 20)
+                LocalDate.of(2027, 3, 1)
         );
 
-        assertThat(firstRun).hasSize(6); // 3 days * 2 slots
+        assertThat(firstRun).hasSize(6); // 2 weeks * 3 weekly slots
         assertThat(firstRun).extracting(ScheduledSession::scheduledDate).containsExactly(
-                LocalDate.of(2026, 12, 14),
-                LocalDate.of(2026, 12, 14),
-                LocalDate.of(2026, 12, 16),
-                LocalDate.of(2026, 12, 16),
-                LocalDate.of(2026, 12, 18),
-                LocalDate.of(2026, 12, 18)
+                LocalDate.of(2026, 12, 14), // Mon W1
+                LocalDate.of(2026, 12, 19), // Sat W1 slot 0
+                LocalDate.of(2026, 12, 19), // Sat W1 slot 1
+                LocalDate.of(2026, 12, 21), // Mon W2
+                LocalDate.of(2026, 12, 26), // Sat W2 slot 0
+                LocalDate.of(2026, 12, 26)  // Sat W2 slot 1
         );
         assertThat(firstRun).extracting(ScheduledSession::topicId).containsExactly(
                 topicA.id(), topicB.id(), topicC.id(),
                 topicA.id(), topicB.id(), topicC.id()
         );
+        assertThat(firstRun).extracting(ScheduledSession::slotIndex).containsExactly(0, 0, 1, 0, 0, 1);
         assertThat(firstRun).extracting(ScheduledSession::cycleRound).containsExactly(1, 1, 1, 2, 2, 2);
         assertThat(firstRun).extracting(ScheduledSession::cyclePosition).containsExactly(0, 1, 2, 0, 1, 2);
 
@@ -118,23 +113,25 @@ class CyclicScheduleEngineTest {
     }
 
     @Test
-    @DisplayName("Deve respeitar exceções BLOCKED e AVAILABLE sobrescrevendo a máscara semanal")
-    void shouldRespectBlockedAndAvailableCalendarExceptions() {
+    @DisplayName("US3: Deve respeitar exceções BLOCKED e AVAILABLE (usando sourceDayOfWeek quando o dia extra não possui slots)")
+    void shouldRespectBlockedAndAvailableExceptionsWithSourceDayOfWeek() {
         StudyTopic topicA = createTopic("Direito", "Constitucional", TopicStatus.NAO_INICIADO, false);
         StudyTopic topicB = createTopic("Português", "Crase", TopicStatus.NAO_INICIADO, false);
 
-        // Normal days: Mon..Fri. Exception: Wed 2026-12-16 BLOCKED, Sat 2026-12-19 AVAILABLE
+        // Normal days: Mon (1 slot: A), Wed (1 slot: A), Sat (2 slots: A, B)
+        // Exceptions: Wed 2026-12-16 BLOCKED; Sun 2026-12-20 AVAILABLE copying SATURDAY's 2 slots!
         CyclicSchedule schedule = buildSchedule(
                 LocalDate.of(2026, 12, 14),
-                Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
+                LocalDate.of(2026, 12, 20),
                 List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1)
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.WEDNESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.SATURDAY, 0, LocalTime.of(8, 0), LocalTime.of(9, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.SATURDAY, 1, LocalTime.of(10, 0), LocalTime.of(11, 0), false, topicB.id())
                 ),
                 List.of(
-                        new ScheduleCalendarException(UUID.randomUUID(), LocalDate.of(2026, 12, 16), CalendarExceptionType.BLOCKED, "Feriado"),
-                        new ScheduleCalendarException(UUID.randomUUID(), LocalDate.of(2026, 12, 19), CalendarExceptionType.AVAILABLE, "Plantão extra")
+                        new ScheduleCalendarException(UUID.randomUUID(), LocalDate.of(2026, 12, 16), CalendarExceptionType.BLOCKED, "Feriado", null),
+                        new ScheduleCalendarException(UUID.randomUUID(), LocalDate.of(2026, 12, 20), CalendarExceptionType.AVAILABLE, "Domingo extra", DayOfWeek.SATURDAY)
                 )
         );
 
@@ -148,24 +145,26 @@ class CyclicScheduleEngineTest {
 
         assertThat(sessions).extracting(ScheduledSession::scheduledDate).containsExactly(
                 LocalDate.of(2026, 12, 14), // Mon
-                LocalDate.of(2026, 12, 15), // Tue
                 // Wed 16 skipped (BLOCKED)
-                LocalDate.of(2026, 12, 17), // Thu
-                LocalDate.of(2026, 12, 18), // Fri
-                LocalDate.of(2026, 12, 19)  // Sat included (AVAILABLE)
+                LocalDate.of(2026, 12, 19), // Sat slot 0
+                LocalDate.of(2026, 12, 19), // Sat slot 1
+                LocalDate.of(2026, 12, 20), // Sun AVAILABLE -> Sat slot 0
+                LocalDate.of(2026, 12, 20)  // Sun AVAILABLE -> Sat slot 1
+        );
+        assertThat(sessions).extracting(ScheduledSession::topicId).containsExactly(
+                topicA.id(), topicA.id(), topicB.id(), topicA.id(), topicB.id()
         );
     }
 
     @Test
-    @DisplayName("Deve projetar virada de meia-noite (crossesMidnight = true) com plannedEndAt em D+1")
-    void shouldProjectMidnightCrossingSlotWithEndAtNextDay() {
+    @DisplayName("Deve projetar virada de meia-noite (crossesMidnight = true) no último dia (endDate) com plannedEndAt em D+1")
+    void shouldProjectMidnightCrossingSlotOnEndDateWithEndAtNextDay() {
         StudyTopic topicA = createTopic("TI", "Segurança & OWASP", TopicStatus.NAO_INICIADO, false);
 
         CyclicSchedule schedule = buildSchedule(
                 LocalDate.of(2026, 12, 15),
-                Set.of(DayOfWeek.TUESDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(23, 0), LocalTime.of(0, 30), true)),
-                List.of(new CycleSlot(UUID.randomUUID(), topicA.id(), 0)),
+                LocalDate.of(2026, 12, 15),
+                List.of(new DaySlot(UUID.randomUUID(), DayOfWeek.TUESDAY, 0, LocalTime.of(23, 0), LocalTime.of(0, 30), true, topicA.id())),
                 List.of()
         );
 
@@ -190,22 +189,22 @@ class CyclicScheduleEngineTest {
     }
 
     @Test
-    @DisplayName("FR-008: Deve excluir tópicos DOMINADO e arquivados das projeções futuras e reincluir ao reativar")
-    void shouldExcludeDominatedAndArchivedTopicsAndReincludeOnReactivation() {
+    @DisplayName("US3: Deve pular tópicos DOMINADO e arquivados sem deslocar slots irmãos do mesmo dia")
+    void shouldSkipIneligibleTopicsWithoutShiftingSiblingSlots() {
         StudyTopic topicA = createTopic("Direito", "Atos", TopicStatus.EM_ANDAMENTO, false);
-        StudyTopic topicB = createTopic("Direito", "Licitações", TopicStatus.DOMINADO, false);
+        StudyTopic topicB = createTopic("Direito", "Licitações", TopicStatus.DOMINADO, false); // DOMINADO
         StudyTopic topicC = createTopic("Português", "Sintaxe", TopicStatus.NAO_INICIADO, true); // archived
         StudyTopic topicD = createTopic("TI", "Redes", TopicStatus.NAO_INICIADO, false);
 
+        // Monday has 3 slots: pos 0 (DOMINADO B), pos 1 (active A), pos 2 (archived C); Tuesday has pos 0 (active D)
         CyclicSchedule schedule = buildSchedule(
                 LocalDate.of(2026, 12, 14),
-                Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
+                LocalDate.of(2026, 12, 15),
                 List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2),
-                        new CycleSlot(UUID.randomUUID(), topicD.id(), 3)
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(8, 0), LocalTime.of(9, 0), false, topicB.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 1, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 2, LocalTime.of(20, 30), LocalTime.of(21, 30), false, topicC.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.TUESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicD.id())
                 ),
                 List.of()
         );
@@ -215,41 +214,45 @@ class CyclicScheduleEngineTest {
                 List.of(topicA, topicB, topicC, topicD),
                 List.of(),
                 LocalDate.of(2026, 12, 14),
-                LocalDate.of(2026, 12, 17)
+                LocalDate.of(2026, 12, 15)
         );
 
-        assertThat(projected).extracting(ScheduledSession::topicId)
-                .containsExactly(topicA.id(), topicD.id(), topicA.id(), topicD.id());
+        // Monday emits ONLY pos 1 (19:00-20:00, topicA) keeping slotIndex = 1!
+        assertThat(projected).hasSize(2);
+        assertThat(projected.get(0).scheduledDate()).isEqualTo(LocalDate.of(2026, 12, 14));
+        assertThat(projected.get(0).slotIndex()).isEqualTo(1);
+        assertThat(projected.get(0).topicId()).isEqualTo(topicA.id());
+        assertThat(projected.get(1).scheduledDate()).isEqualTo(LocalDate.of(2026, 12, 15));
+        assertThat(projected.get(1).slotIndex()).isEqualTo(0);
+        assertThat(projected.get(1).topicId()).isEqualTo(topicD.id());
 
-        // Reactivate topicB (DOMINADO -> EM_ANDAMENTO)
+        // Reactivate topicB -> Monday now emits pos 0 (B) and pos 1 (A)
         StudyTopic reactivatedB = topicB.withStatus(TopicStatus.EM_ANDAMENTO, FIXED_NOW);
         List<ScheduledSession> reprojected = engine.projectFutureSessions(
                 schedule,
                 List.of(topicA, reactivatedB, topicC, topicD),
                 List.of(),
                 LocalDate.of(2026, 12, 14),
-                LocalDate.of(2026, 12, 17)
+                LocalDate.of(2026, 12, 15)
         );
-
         assertThat(reprojected).extracting(ScheduledSession::topicId)
-                .containsExactly(topicA.id(), reactivatedB.id(), topicD.id(), topicA.id());
+                .containsExactly(reactivatedB.id(), topicA.id(), topicD.id());
     }
 
     @Test
-    @DisplayName("FR-009: Deve preservar 100% sessões CONCLUIDO e NAO_CONCLUIDO e continuar rotação a partir da última preservada")
-    void shouldPreserveTerminalSessionsAndContinueCycleFromLastPreserved() {
+    @DisplayName("Deve preservar 100% sessões CONCLUIDO e NAO_CONCLUIDO sem sobrescrever slots ocupados")
+    void shouldPreserveTerminalSessionsWithoutOverwritingOccupiedSlots() {
         StudyTopic topicA = createTopic("Direito", "Tópico A", TopicStatus.EM_ANDAMENTO, false);
         StudyTopic topicB = createTopic("Português", "Tópico B", TopicStatus.EM_ANDAMENTO, false);
         StudyTopic topicC = createTopic("TI", "Tópico C", TopicStatus.NAO_INICIADO, false);
 
         CyclicSchedule schedule = buildSchedule(
                 LocalDate.of(2026, 12, 14),
-                Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
+                LocalDate.of(2026, 12, 18),
                 List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2)
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.TUESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicB.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.WEDNESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicC.id())
                 ),
                 List.of()
         );
@@ -268,87 +271,44 @@ class CyclicScheduleEngineTest {
                 ZonedDateTime.of(2026, 12, 15, 20, 0, 0, 0, SAO_PAULO).toOffsetDateTime(),
                 1, 1, false, null, SessionStatus.NAO_CONCLUIDO, FIXED_NOW, FIXED_NOW
         );
-        // Even if anchorDate is 2026-12-15, missedTue is terminal so 2026-12-15 slot 0 must NOT be overwritten
-        ScheduledSession oldPendingWed = new ScheduledSession(
-                UUID.randomUUID(), planId, scheduleId, topicC.id(),
-                LocalDate.of(2026, 12, 16), 0,
-                ZonedDateTime.of(2026, 12, 16, 19, 0, 0, 0, SAO_PAULO).toOffsetDateTime(),
-                ZonedDateTime.of(2026, 12, 16, 20, 0, 0, 0, SAO_PAULO).toOffsetDateTime(),
-                1, 2, false, null, SessionStatus.PENDENTE, FIXED_NOW, FIXED_NOW
-        );
 
         List<ScheduledSession> projected = engine.projectFutureSessions(
                 schedule,
                 List.of(topicA, topicB, topicC),
-                List.of(completedMon, missedTue, oldPendingWed),
+                List.of(completedMon, missedTue),
                 LocalDate.of(2026, 12, 15),
                 LocalDate.of(2026, 12, 18)
         );
 
-        // Tue 15 is occupied by missedTue -> skipped; Wed 16 gets C (round 1, pos 2), Thu 17 gets A (round 2, pos 0), Fri 18 gets B (round 2, pos 1)
-        assertThat(projected).extracting(ScheduledSession::scheduledDate).containsExactly(
-                LocalDate.of(2026, 12, 16),
-                LocalDate.of(2026, 12, 17),
-                LocalDate.of(2026, 12, 18)
-        );
-        assertThat(projected).extracting(ScheduledSession::topicId).containsExactly(
-                topicC.id(), topicA.id(), topicB.id()
-        );
-        assertThat(projected).extracting(ScheduledSession::cycleRound).containsExactly(1, 2, 2);
-        assertThat(projected).allSatisfy(s -> assertThat(s.status()).isEqualTo(SessionStatus.PENDENTE));
+        assertThat(projected).hasSize(1);
+        assertThat(projected.getFirst().scheduledDate()).isEqualTo(LocalDate.of(2026, 12, 16));
+        assertThat(projected.getFirst().topicId()).isEqualTo(topicC.id());
     }
 
     @Test
-    @DisplayName("Deve validar cronograma sem dias disponíveis e lidar sem falhas quando não houver tópicos elegíveis")
-    void shouldValidateNoAvailableDaysAndHandleNoEligibleTopics() {
-        // 1. Domain validation rejects empty availableDaysMask (0)
-        assertThatThrownBy(() -> CyclicSchedule.toBitmask(Set.of()))
-                .isInstanceOf(DomainValidationException.class);
-
-        // 2. Domain validation rejects active schedule with empty cycleSlots
+    @DisplayName("Deve validar cronograma ativo sem slots e retornar vazio quando todos os tópicos são inelegíveis")
+    void shouldValidateEmptyActiveScheduleAndHandleNoEligibleTopics() {
         assertThatThrownBy(() -> buildSchedule(
                 LocalDate.of(2026, 12, 15),
-                Set.of(DayOfWeek.MONDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
+                LocalDate.of(2026, 12, 31),
                 List.of(),
                 List.of()
         )).isInstanceOf(DomainValidationException.class);
 
-        // 3. When all topics in cycle are DOMINADO or archived, projection returns empty list gracefully
         StudyTopic mastered = createTopic("Direito", "Dominado", TopicStatus.DOMINADO, false);
         CyclicSchedule schedule = buildSchedule(
                 LocalDate.of(2026, 12, 14),
-                Set.of(DayOfWeek.MONDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
-                List.of(new CycleSlot(UUID.randomUUID(), mastered.id(), 0)),
+                LocalDate.of(2026, 12, 28),
+                List.of(new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, mastered.id())),
                 List.of()
         );
 
-        List<ScheduledSession> sessions = engine.projectFutureSessions(
+        assertThat(engine.projectFutureSessions(
                 schedule,
                 List.of(mastered),
                 List.of(),
                 LocalDate.of(2026, 12, 14),
                 LocalDate.of(2026, 12, 28)
-        );
-        assertThat(sessions).isEmpty();
-
-        // 4. When all available days in range are BLOCKED by exceptions, returns empty list gracefully
-        StudyTopic active = createTopic("Direito", "Ativo", TopicStatus.NAO_INICIADO, false);
-        CyclicSchedule allBlockedSchedule = buildSchedule(
-                LocalDate.of(2026, 12, 14),
-                Set.of(DayOfWeek.MONDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
-                List.of(new CycleSlot(UUID.randomUUID(), active.id(), 0)),
-                List.of(new ScheduleCalendarException(UUID.randomUUID(), LocalDate.of(2026, 12, 14), CalendarExceptionType.BLOCKED, "Feriado"))
-        );
-
-        assertThat(engine.projectFutureSessions(
-                allBlockedSchedule,
-                List.of(active),
-                List.of(),
-                LocalDate.of(2026, 12, 14),
-                LocalDate.of(2026, 12, 18)
         )).isEmpty();
     }
 
@@ -372,9 +332,8 @@ class CyclicScheduleEngineTest {
 
     private CyclicSchedule buildSchedule(
             LocalDate startDate,
-            Set<DayOfWeek> days,
-            List<ScheduleSlotWindow> windows,
-            List<CycleSlot> slots,
+            LocalDate endDate,
+            List<DaySlot> daySlots,
             List<ScheduleCalendarException> exceptions
     ) {
         return new CyclicSchedule(
@@ -383,16 +342,12 @@ class CyclicScheduleEngineTest {
                 "Turno Padrão",
                 ScheduleStatus.ATIVO,
                 startDate,
+                endDate,
                 SAO_PAULO,
-                CyclicSchedule.toBitmask(days),
-                windows.size(),
-                28,
-                slots,
-                windows,
+                daySlots,
                 exceptions,
                 FIXED_NOW,
                 FIXED_NOW
         );
     }
 }
-

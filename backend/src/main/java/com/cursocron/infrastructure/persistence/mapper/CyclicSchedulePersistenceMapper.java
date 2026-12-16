@@ -1,15 +1,14 @@
 package com.cursocron.infrastructure.persistence.mapper;
 
 import com.cursocron.domain.model.CyclicSchedule;
-import com.cursocron.domain.model.CyclicSchedule.CycleSlot;
+import com.cursocron.domain.model.DaySlot;
 import com.cursocron.domain.model.ScheduleCalendarException;
-import com.cursocron.domain.model.ScheduleSlotWindow;
 import com.cursocron.infrastructure.persistence.entity.CyclicScheduleJpaEntity;
 import com.cursocron.infrastructure.persistence.entity.ScheduleCalendarExceptionJpaEntity;
-import com.cursocron.infrastructure.persistence.entity.ScheduleCycleSlotJpaEntity;
-import com.cursocron.infrastructure.persistence.entity.ScheduleSlotWindowJpaEntity;
+import com.cursocron.infrastructure.persistence.entity.ScheduleDaySlotJpaEntity;
 import org.springframework.stereotype.Component;
 
+import java.time.DayOfWeek;
 import java.time.ZoneId;
 import java.util.List;
 
@@ -23,35 +22,24 @@ public class CyclicSchedulePersistenceMapper {
                 schedule.name(),
                 schedule.status(),
                 schedule.startDate(),
+                schedule.endDate(),
                 schedule.timezone().getId(),
-                schedule.availableDaysMask(),
-                schedule.slotsPerDay(),
-                schedule.projectionHorizonDays(),
                 schedule.createdAt(),
                 schedule.updatedAt()
         );
     }
 
-    public List<ScheduleCycleSlotJpaEntity> toCycleSlotEntities(CyclicSchedule schedule) {
-        return schedule.cycleSlots().stream()
-                .map(slot -> new ScheduleCycleSlotJpaEntity(
+    public List<ScheduleDaySlotJpaEntity> toDaySlotEntities(CyclicSchedule schedule) {
+        return schedule.daySlots().stream()
+                .map(slot -> new ScheduleDaySlotJpaEntity(
                         slot.id(),
                         schedule.id(),
-                        slot.topicId(),
-                        slot.slotOrder()
-                ))
-                .toList();
-    }
-
-    public List<ScheduleSlotWindowJpaEntity> toSlotWindowEntities(CyclicSchedule schedule) {
-        return schedule.slotWindows().stream()
-                .map(window -> new ScheduleSlotWindowJpaEntity(
-                        window.id(),
-                        schedule.id(),
-                        window.slotIndex(),
-                        window.startTime(),
-                        window.endTime(),
-                        window.crossesMidnight()
+                        (short) slot.dayOfWeek().getValue(),
+                        slot.position(),
+                        slot.startTime(),
+                        slot.endTime(),
+                        slot.crossesMidnight(),
+                        slot.topicId()
                 ))
                 .toList();
     }
@@ -63,28 +51,26 @@ public class CyclicSchedulePersistenceMapper {
                         schedule.id(),
                         ex.exceptionDate(),
                         ex.exceptionType(),
-                        ex.reason()
+                        ex.reason(),
+                        ex.sourceDayOfWeek() != null ? (short) ex.sourceDayOfWeek().getValue() : null
                 ))
                 .toList();
     }
 
     public CyclicSchedule toDomain(
             CyclicScheduleJpaEntity entity,
-            List<ScheduleCycleSlotJpaEntity> slotEntities,
-            List<ScheduleSlotWindowJpaEntity> windowEntities,
+            List<ScheduleDaySlotJpaEntity> daySlotEntities,
             List<ScheduleCalendarExceptionJpaEntity> exceptionEntities
     ) {
-        List<CycleSlot> cycleSlots = slotEntities.stream()
-                .map(s -> new CycleSlot(s.getId(), s.getTopicId(), s.getSlotOrder()))
-                .toList();
-
-        List<ScheduleSlotWindow> slotWindows = windowEntities.stream()
-                .map(w -> new ScheduleSlotWindow(
-                        w.getId(),
-                        w.getSlotIndex(),
-                        w.getStartTime(),
-                        w.getEndTime(),
-                        w.isCrossesMidnight()
+        List<DaySlot> daySlots = daySlotEntities.stream()
+                .map(s -> new DaySlot(
+                        s.getId(),
+                        DayOfWeek.of(s.getDayOfWeek()),
+                        s.getPosition(),
+                        s.getStartTime(),
+                        s.getEndTime(),
+                        s.isCrossesMidnight(),
+                        s.getTopicId()
                 ))
                 .toList();
 
@@ -93,7 +79,8 @@ public class CyclicSchedulePersistenceMapper {
                         e.getId(),
                         e.getExceptionDate(),
                         e.getExceptionType(),
-                        e.getReason()
+                        e.getReason(),
+                        e.getSourceDayOfWeek() != null ? DayOfWeek.of(e.getSourceDayOfWeek()) : null
                 ))
                 .toList();
 
@@ -103,16 +90,12 @@ public class CyclicSchedulePersistenceMapper {
                 entity.getName(),
                 entity.getStatus(),
                 entity.getStartDate(),
+                entity.getEndDate(),
                 ZoneId.of(entity.getTimezone()),
-                entity.getAvailableDaysMask(),
-                entity.getSlotsPerDay(),
-                entity.getProjectionHorizonDays(),
-                cycleSlots,
-                slotWindows,
+                daySlots,
                 calendarExceptions,
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );
     }
 }
-

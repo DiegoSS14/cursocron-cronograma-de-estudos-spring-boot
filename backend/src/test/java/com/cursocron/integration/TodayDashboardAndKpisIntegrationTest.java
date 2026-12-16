@@ -212,24 +212,41 @@ class TodayDashboardAndKpisIntegrationTest extends AbstractPostgresIntegrationTe
                 .andExpect(jsonPath("$.principalTopics[0].hasExecutionHistory", is(true)));
 
         // 6. Create 2 active schedules starting 2026-12-14 (Monday), MON-FRI, with overlapping time window:
-        //    Schedule A: 08:00-09:30 and 19:00-20:30
+        //    Schedule A: 08:00-09:30 (topic1) and 19:00-20:30 (topic2)
         //    Schedule B: 19:30-21:00 (overlaps with Schedule A's 19:00-20:30 slot!)
         String scheduleAPayload = """
                 {
                   "planId": "%s",
                   "name": "Turno Principal — Manhã e Noite",
                   "startDate": "2026-12-14",
+                  "endDate": "2026-12-28",
                   "timezone": "America/Sao_Paulo",
-                  "availableDaysOfWeek": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"],
-                  "slotsPerDay": 2,
-                  "slotWindows": [
-                    { "slotIndex": 0, "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false },
-                    { "slotIndex": 1, "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false }
-                  ],
-                  "cycleTopicIds": ["%s", "%s"],
-                  "projectionHorizonDays": 14
+                  "weekDays": [
+                    { "dayOfWeek": "MONDAY", "slots": [
+                      { "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%1$s_T1" },
+                      { "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%1$s_T2" }
+                    ]},
+                    { "dayOfWeek": "TUESDAY", "slots": [
+                      { "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%1$s_T1" },
+                      { "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%1$s_T2" }
+                    ]},
+                    { "dayOfWeek": "WEDNESDAY", "slots": [
+                      { "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%1$s_T1" },
+                      { "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%1$s_T2" }
+                    ]},
+                    { "dayOfWeek": "THURSDAY", "slots": [
+                      { "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%1$s_T1" },
+                      { "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%1$s_T2" }
+                    ]},
+                    { "dayOfWeek": "FRIDAY", "slots": [
+                      { "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%1$s_T1" },
+                      { "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%1$s_T2" }
+                    ]}
+                  ]
                 }
-                """.formatted(planId, topicPrincipal1, topicPrincipal2);
+                """.formatted(planId)
+                .replace(planId + "_T1", topicPrincipal1.toString())
+                .replace(planId + "_T2", topicPrincipal2.toString());
 
         MvcResult schAResult = mockMvc.perform(post("/api/v1/schedules")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -244,14 +261,15 @@ class TodayDashboardAndKpisIntegrationTest extends AbstractPostgresIntegrationTe
                   "planId": "%s",
                   "name": "Reforço Noturno",
                   "startDate": "2026-12-14",
+                  "endDate": "2026-12-28",
                   "timezone": "America/Sao_Paulo",
-                  "availableDaysOfWeek": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"],
-                  "slotsPerDay": 1,
-                  "slotWindows": [
-                    { "slotIndex": 0, "startTime": "19:30", "endTime": "21:00", "crossesMidnight": false }
-                  ],
-                  "cycleTopicIds": ["%s"],
-                  "projectionHorizonDays": 14
+                  "weekDays": [
+                    { "dayOfWeek": "MONDAY", "slots": [{ "startTime": "19:30", "endTime": "21:00", "crossesMidnight": false, "topicId": "%2$s" }] },
+                    { "dayOfWeek": "TUESDAY", "slots": [{ "startTime": "19:30", "endTime": "21:00", "crossesMidnight": false, "topicId": "%2$s" }] },
+                    { "dayOfWeek": "WEDNESDAY", "slots": [{ "startTime": "19:30", "endTime": "21:00", "crossesMidnight": false, "topicId": "%2$s" }] },
+                    { "dayOfWeek": "THURSDAY", "slots": [{ "startTime": "19:30", "endTime": "21:00", "crossesMidnight": false, "topicId": "%2$s" }] },
+                    { "dayOfWeek": "FRIDAY", "slots": [{ "startTime": "19:30", "endTime": "21:00", "crossesMidnight": false, "topicId": "%2$s" }] }
+                  ]
                 }
                 """.formatted(planId, topicPrincipal2);
 
@@ -402,22 +420,23 @@ class TodayDashboardAndKpisIntegrationTest extends AbstractPostgresIntegrationTe
             baseMonday = baseMonday.plusDays(1);
         }
 
-        // 2. Create active cyclic schedule rotating [topic1, topic2] Mon-Fri 19:00-20:30
+        // 2. Create active cyclic schedule with fixed weekly slots Mon-Fri 19:00-20:30
         String schedulePayload = """
                 {
                   "planId": "%s",
                   "name": "Ciclo Noturno Check-in",
                   "startDate": "%s",
+                  "endDate": "%s",
                   "timezone": "America/Sao_Paulo",
-                  "availableDaysOfWeek": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"],
-                  "slotsPerDay": 1,
-                  "slotWindows": [
-                    { "slotIndex": 0, "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false }
-                  ],
-                  "cycleTopicIds": ["%s", "%s"],
-                  "projectionHorizonDays": 14
+                  "weekDays": [
+                    { "dayOfWeek": "MONDAY", "slots": [{ "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "TUESDAY", "slots": [{ "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "WEDNESDAY", "slots": [{ "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "THURSDAY", "slots": [{ "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "FRIDAY", "slots": [{ "startTime": "19:00", "endTime": "20:30", "crossesMidnight": false, "topicId": "%s" }] }
+                  ]
                 }
-                """.formatted(planId, baseMonday, topic1Id, topic2Id);
+                """.formatted(planId, baseMonday, baseMonday.plusDays(13), topic1Id, topic2Id, topic1Id, topic2Id, topic1Id);
 
         MvcResult scheduleResult = mockMvc.perform(post("/api/v1/schedules")
                         .contentType(MediaType.APPLICATION_JSON)

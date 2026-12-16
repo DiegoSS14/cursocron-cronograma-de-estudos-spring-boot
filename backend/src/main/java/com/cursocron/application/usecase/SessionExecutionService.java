@@ -68,7 +68,9 @@ public class SessionExecutionService {
             StudyExecutionLog executionLog,
             RescheduleStrategy strategyApplied,
             UUID affectedScheduleId,
-            List<ScheduledSessionView> rescheduledSessions
+            List<ScheduledSessionView> rescheduledSessions,
+            int unplacedCount,
+            boolean noSlotAvailable
     ) {}
 
     private final ScheduledSessionRepositoryPort sessionRepository;
@@ -263,7 +265,9 @@ public class SessionExecutionService {
                 savedLog,
                 cmd.strategy(),
                 schedule.id(),
-                enrichedPending
+                enrichedPending,
+                outcome.unplacedCount(),
+                outcome.noSlotAvailable()
         );
     }
 

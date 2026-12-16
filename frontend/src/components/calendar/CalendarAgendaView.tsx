@@ -313,10 +313,10 @@ export function CalendarAgendaView({
   return (
     <section
       aria-labelledby="calendar-agenda-heading"
-      className="flex flex-col gap-4"
+      className="flex min-w-0 flex-col gap-4"
     >
       {/* Top Toolbar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-outline bg-surface p-4">
+      <div className="flex min-w-0 flex-col gap-3 overflow-x-hidden rounded-2xl border border-outline bg-surface p-3.5 sm:p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -384,11 +384,11 @@ export function CalendarAgendaView({
         </div>
 
         {/* Schedule Filters */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline pt-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-outline pt-3">
           <div
             role="group"
             aria-label="Filtrar eventos por cronograma"
-            className="flex flex-wrap items-center gap-1.5"
+            className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5"
           >
             <button
               type="button"
@@ -408,16 +408,21 @@ export function CalendarAgendaView({
                 type="button"
                 aria-pressed={filterScheduleId === sch.id}
                 onClick={() => onFilterScheduleChange(sch.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                title={`${sch.name} (${formatDatePtBr(sch.startDate)} – ${formatDatePtBr(sch.endDate)})`}
+                className={`inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                   filterScheduleId === sch.id
                     ? "bg-primary-container text-primary-on-container"
                     : "border border-outline bg-surface text-on-surface-subtle hover:bg-surface-subtle"
                 }`}
               >
                 <span
-                  className={`h-2 w-2 rounded-full ${scheduleColorMap.get(sch.id) ?? "bg-primary"}`}
+                  className={`h-2 w-2 shrink-0 rounded-full ${scheduleColorMap.get(sch.id) ?? "bg-primary"}`}
                 />
-                <span>{sch.name}</span>
+                <span className="truncate">{sch.name}</span>
+                <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                  {formatDatePtBr(sch.startDate)} –{" "}
+                  {formatDatePtBr(sch.endDate)}
+                </span>
                 {sch.status !== "ATIVO" && (
                   <span className="text-[10px] opacity-75">
                     ({sch.status === "PAUSADO" ? "Pausado" : "Arquivado"})

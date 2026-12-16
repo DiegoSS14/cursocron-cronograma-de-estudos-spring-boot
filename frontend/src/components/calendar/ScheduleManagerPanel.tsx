@@ -8,6 +8,7 @@ import {
   ArrowUp,
   CalendarOff,
   Check,
+  Copy,
   CopyPlus,
   Pause,
   Pencil,
@@ -24,18 +25,29 @@ import type {
   CyclicScheduleDetailResponse,
   CyclicScheduleResponse,
   DayOfWeekIso,
-  SlotWindowDto,
+  DaySlotDto,
+  DaySlotTopicResponse,
+  ParetoBlock,
   StudyPlanDetailResponse,
   StudyPlanSummaryResponse,
-  StudyTopicResponse,
+  TopicPriority,
+  TopicStatus,
   UpdateScheduleRequest,
+  WeekDaySlotsDto,
+  WeekDaySlotsResponse,
 } from "@/lib/api/types";
 import {
   formatDatePtBr,
   getLocalReferenceDate,
   getLocalTimezone,
 } from "@/lib/date/formatters";
-import { scheduleFormSchema } from "@/lib/validation/scheduleSchemas";
+import {
+  addDaysIso,
+  ALL_DAYS_OF_WEEK_ISO,
+  isoDateToDayOfWeekIso,
+  MAX_SLOTS_PER_DAY,
+  scheduleFormSchema,
+} from "@/lib/validation/scheduleSchemas";
 
 interface ScheduleManagerPanelProps {
   plans: StudyPlanSummaryResponse[];
@@ -60,31 +72,92 @@ interface ScheduleManagerPanelProps {
   busyScheduleId: string | null;
 }
 
-const DAYS_OF_WEEK: { id: DayOfWeekIso; short: string; label: string }[] = [
-  { id: "MONDAY", short: "SEG", label: "Segunda" },
-  { id: "TUESDAY", short: "TER", label: "Terça" },
-  { id: "WEDNESDAY", short: "QUA", label: "Quarta" },
-  { id: "THURSDAY", short: "QUI", label: "Quinta" },
-  { id: "FRIDAY", short: "SEX", label: "Sexta" },
-  { id: "SATURDAY", short: "SÁB", label: "Sábado" },
-  { id: "SUNDAY", short: "DOM", label: "Domingo" },
+interface SelectableTopicOption {
+  id: string;
+  subject: string;
+  title: string;
+  block: ParetoBlock;
+  priority: TopicPriority;
+  status: TopicStatus;
+  archived: boolean;
+  eligibleForProjection: boolean;
+}
+
+export const DAYS_OF_WEEK: {
+  id: DayOfWeekIso;
+  short: string;
+  chipLabel: string;
+  label: string;
+}[] = [
+  { id: "MONDAY", short: "SEG", chipLabel: "Seg", label: "Segunda-feira" },
+  { id: "TUESDAY", short: "TER", chipLabel: "Ter", label: "Terça-feira" },
+  { id: "WEDNESDAY", short: "QUA", chipLabel: "Qua", label: "Quarta-feira" },
+  { id: "THURSDAY", short: "QUI", chipLabel: "Qui", label: "Quinta-feira" },
+  { id: "FRIDAY", short: "SEX", chipLabel: "Sex", label: "Sexta-feira" },
+  { id: "SATURDAY", short: "SÁB", chipLabel: "Sáb", label: "Sábado" },
+  { id: "SUNDAY", short: "DOM", chipLabel: "Dom", label: "Domingo" },
 ];
 
-const DEFAULT_DAYS: DayOfWeekIso[] = [
-  "MONDAY",
-  "TUESDAY",
-  "WEDNESDAY",
-  "THURSDAY",
-  "FRIDAY",
-];
+const DAY_META_BY_ID: Record<DayOfWeekIso, (typeof DAYS_OF_WEEK)[number]> =
+  Object.fromEntries(DAYS_OF_WEEK.map((d) => [d.id, d])) as Record<
+    DayOfWeekIso,
+    (typeof DAYS_OF_WEEK)[number]
+  >;
 
-function defaultWindowForIndex(slotIndex: number): SlotWindowDto {
-  const startHour = Math.min(7 + slotIndex * 2, 22);
-  const endHour = Math.min(startHour + 1, 23);
+export function createEmptyWeekDays(): WeekDaySlotsDto[] {
+  return ALL_DAYS_OF_WEEK_ISO.map((dayOfWeek) => ({
+    dayOfWeek,
+    slots: [],
+  }));
+}
+
+export function normalizeWeekDaysForForm(
+  sparseWeekDays?: WeekDaySlotsResponse[] | null
+): WeekDaySlotsDto[] {
+  const byDay = new Map<DayOfWeekIso, DaySlotDto[]>();
+  for (const item of sparseWeekDays ?? []) {
+    const ordered = [...(item.slots ?? [])]
+      .sort((a, b) => a.position - b.position)
+      .map((slot) => ({
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        crossesMidnight: Boolean(slot.crossesMidnight),
+        topicId: slot.topic.id,
+      }));
+    byDay.set(item.dayOfWeek, ordered);
+  }
+
+  return ALL_DAYS_OF_WEEK_ISO.map((dayOfWeek) => ({
+    dayOfWeek,
+    slots: byDay.get(dayOfWeek) ?? [],
+  }));
+}
+
+function suggestNextSlotWindow(existingSlots: DaySlotDto[]): {
+  startTime: string;
+  endTime: string;
+  crossesMidnight: boolean;
+} {
+  if (existingSlots.length === 0) {
+    return { startTime: "19:00", endTime: "20:30", crossesMidnight: false };
+  }
+  const last = existingSlots[existingSlots.length - 1];
+  const [eh, em] = last.endTime.split(":").map(Number);
+  if (
+    last.crossesMidnight ||
+    Number.isNaN(eh) ||
+    Number.isNaN(em) ||
+    eh * 60 + em + 75 >= 24 * 60
+  ) {
+    return { startTime: "22:00", endTime: "23:00", crossesMidnight: false };
+  }
+  const nextStartMinutes = eh * 60 + em + 15;
+  const nextEndMinutes = Math.min(nextStartMinutes + 60, 23 * 60 + 59);
+  const fmt = (mins: number) =>
+    `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
   return {
-    slotIndex,
-    startTime: `${String(startHour).padStart(2, "0")}:00`,
-    endTime: `${String(endHour).padStart(2, "0")}:30`,
+    startTime: fmt(nextStartMinutes),
+    endTime: fmt(nextEndMinutes),
     crossesMidnight: false,
   };
 }
@@ -131,38 +204,52 @@ export function ScheduleManagerPanel({
     null
   );
 
-  // Form state
+  // Core schedule fields
   const [planId, setPlanId] = useState("");
   const [name, setName] = useState("");
-  const [startDate, setStartDate] = useState(getLocalReferenceDate());
-  const [timezone, setTimezone] = useState(getLocalTimezone());
-  const [availableDaysOfWeek, setAvailableDaysOfWeek] =
-    useState<DayOfWeekIso[]>(DEFAULT_DAYS);
-  const [slotsPerDay, setSlotsPerDay] = useState(1);
-  const [slotWindows, setSlotWindows] = useState<SlotWindowDto[]>([
-    {
-      slotIndex: 0,
-      startTime: "19:00",
-      endTime: "20:30",
-      crossesMidnight: false,
-    },
-  ]);
-  const [cycleTopicIds, setCycleTopicIds] = useState<string[]>([]);
+  const [startDate, setStartDate] = useState(() => getLocalReferenceDate());
+  const [endDate, setEndDate] = useState(() =>
+    addDaysIso(getLocalReferenceDate(), 28)
+  );
+  const [endDateTouched, setEndDateTouched] = useState(false);
+  const [timezone, setTimezone] = useState(() => getLocalTimezone());
+
+  // 7-day per-weekday queues
+  const [weekDays, setWeekDays] = useState<WeekDaySlotsDto[]>(() =>
+    createEmptyWeekDays()
+  );
+  const [activeDayOfWeek, setActiveDayOfWeek] =
+    useState<DayOfWeekIso>("MONDAY");
+
+  // Hydrated slot topics from edit payload (preserves DOMINADO / archived topic labels per US4)
+  const [hydratedSlotTopics, setHydratedSlotTopics] = useState<
+    Record<string, DaySlotTopicResponse>
+  >({});
+
+  // Copy queue to other weekdays state
+  const [copyMenuOpen, setCopyMenuOpen] = useState(false);
+  const [copyTargetDays, setCopyTargetDays] = useState<DayOfWeekIso[]>([]);
+
+  // Calendar exceptions
   const [calendarExceptions, setCalendarExceptions] = useState<
     CalendarExceptionDto[]
   >([]);
-  const [projectionHorizonDays, setProjectionHorizonDays] = useState(28);
-
-  // Exception mini-form
-  const [newExDate, setNewExDate] = useState(getLocalReferenceDate());
+  const [newExDate, setNewExDate] = useState(() => getLocalReferenceDate());
   const [newExType, setNewExType] = useState<CalendarExceptionType>("BLOCKED");
   const [newExReason, setNewExReason] = useState("");
+  const [newExSourceDay, setNewExSourceDay] = useState<DayOfWeekIso | "">("");
 
-  // Optional low-risk inclusion toggle
+  // Pareto 80/20 Low-Risk optional toggle
   const [showLowRiskPicker, setShowLowRiskPicker] = useState(false);
 
+  // Validation & submission state
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [slotErrorsByKey, setSlotErrorsByKey] = useState<
+    Record<string, string>
+  >({});
+
+  const todayIso = getLocalReferenceDate();
 
   const activePlans = useMemo(
     () => plans.filter((p) => p.status === "ATIVO"),
@@ -172,12 +259,50 @@ export function ScheduleManagerPanel({
   const currentPlanDetail = planId ? (planDetailsById[planId] ?? null) : null;
 
   const topicMap = useMemo(() => {
-    const map = new Map<string, StudyTopicResponse>();
-    if (!currentPlanDetail) return map;
-    for (const t of currentPlanDetail.principalTopics) map.set(t.id, t);
-    for (const t of currentPlanDetail.lowRiskTopics) map.set(t.id, t);
+    const map = new Map<string, SelectableTopicOption>();
+    if (currentPlanDetail) {
+      for (const t of currentPlanDetail.principalTopics) {
+        map.set(t.id, {
+          id: t.id,
+          subject: t.subject,
+          title: t.title,
+          block: t.block,
+          priority: t.priority,
+          status: t.status,
+          archived: t.archived,
+          eligibleForProjection: !t.archived && t.status !== "DOMINADO",
+        });
+      }
+      for (const t of currentPlanDetail.lowRiskTopics) {
+        map.set(t.id, {
+          id: t.id,
+          subject: t.subject,
+          title: t.title,
+          block: t.block,
+          priority: t.priority,
+          status: t.status,
+          archived: t.archived,
+          eligibleForProjection: !t.archived && t.status !== "DOMINADO",
+        });
+      }
+    }
+    for (const hydrated of Object.values(hydratedSlotTopics)) {
+      if (!map.has(hydrated.id)) {
+        map.set(hydrated.id, {
+          id: hydrated.id,
+          subject: hydrated.subject,
+          title: hydrated.title,
+          block: hydrated.block,
+          priority: hydrated.priority,
+          status: hydrated.status,
+          archived:
+            !hydrated.eligibleForProjection && hydrated.status !== "DOMINADO",
+          eligibleForProjection: hydrated.eligibleForProjection,
+        });
+      }
+    }
     return map;
-  }, [currentPlanDetail]);
+  }, [currentPlanDetail, hydratedSlotTopics]);
 
   const eligiblePrincipalTopics = useMemo(
     () =>
@@ -195,20 +320,41 @@ export function ScheduleManagerPanel({
     [currentPlanDetail]
   );
 
-  // Keep slotWindows aligned with slotsPerDay
-  useEffect(() => {
-    setSlotWindows((prev) => {
-      if (prev.length === slotsPerDay) return prev;
-      if (prev.length > slotsPerDay) return prev.slice(0, slotsPerDay);
-      const next = [...prev];
-      for (let i = prev.length; i < slotsPerDay; i++) {
-        next.push(defaultWindowForIndex(i));
-      }
-      return next;
-    });
-  }, [slotsPerDay]);
+  const populatedDays = useMemo(
+    () =>
+      weekDays.filter((wd) => wd.slots.length > 0).map((wd) => wd.dayOfWeek),
+    [weekDays]
+  );
 
-  // Close create/edit modal with Escape
+  const totalWeeklySlots = useMemo(
+    () => weekDays.reduce((acc, wd) => acc + wd.slots.length, 0),
+    [weekDays]
+  );
+
+  const activeDayIndex = useMemo(
+    () =>
+      Math.max(
+        0,
+        weekDays.findIndex((wd) => wd.dayOfWeek === activeDayOfWeek)
+      ),
+    [weekDays, activeDayOfWeek]
+  );
+
+  const activeDayQueue = weekDays[activeDayIndex] ?? {
+    dayOfWeek: activeDayOfWeek,
+    slots: [],
+  };
+
+  const newExWeekday = useMemo(
+    () => isoDateToDayOfWeekIso(newExDate),
+    [newExDate]
+  );
+
+  const newExNeedsSourceDay = useMemo(() => {
+    if (newExType !== "AVAILABLE" || !newExWeekday) return false;
+    return !populatedDays.includes(newExWeekday);
+  }, [newExType, newExWeekday, populatedDays]);
+
   useEffect(() => {
     if (!dialogOpen) return;
     function onKeyDown(event: KeyboardEvent) {
@@ -222,120 +368,222 @@ export function ScheduleManagerPanel({
 
   async function openCreateModal() {
     const defaultPlan = activePlans[0] ?? plans[0];
+    const initialStart = getLocalReferenceDate();
     setDialogMode("create");
     setEditingScheduleId(null);
     setName("");
-    setStartDate(getLocalReferenceDate());
+    setStartDate(initialStart);
+    setEndDate(addDaysIso(initialStart, 28));
+    setEndDateTouched(false);
     setTimezone(getLocalTimezone());
-    setAvailableDaysOfWeek(DEFAULT_DAYS);
-    setSlotsPerDay(1);
-    setSlotWindows([
-      {
-        slotIndex: 0,
-        startTime: "19:00",
-        endTime: "20:30",
-        crossesMidnight: false,
-      },
-    ]);
+    setWeekDays(createEmptyWeekDays());
+    setActiveDayOfWeek("MONDAY");
+    setHydratedSlotTopics({});
+    setCopyMenuOpen(false);
+    setCopyTargetDays([]);
     setCalendarExceptions([]);
-    setProjectionHorizonDays(28);
+    setNewExDate(initialStart);
+    setNewExType("BLOCKED");
+    setNewExReason("");
+    setNewExSourceDay("");
     setShowLowRiskPicker(false);
     setFormError(null);
+    setSlotErrorsByKey({});
 
     if (defaultPlan) {
       setPlanId(defaultPlan.id);
-      const detail = await onEnsurePlanDetail(defaultPlan.id);
-      // FR-008: Pre-select ONLY eligible PRINCIPAL topics by default
-      const preselected = (detail?.principalTopics ?? [])
-        .filter((t) => !t.archived && t.status !== "DOMINADO")
-        .map((t) => t.id);
-      setCycleTopicIds(preselected);
+      await onEnsurePlanDetail(defaultPlan.id);
     } else {
       setPlanId("");
-      setCycleTopicIds([]);
     }
 
     setDialogOpen(true);
   }
 
   async function openEditModal(detail: CyclicScheduleDetailResponse) {
+    const normalized = normalizeWeekDaysForForm(detail.weekDays);
+    const hydratedMap: Record<string, DaySlotTopicResponse> = {};
+    let hasLowRisk = false;
+
+    for (const wd of detail.weekDays ?? []) {
+      for (const slot of wd.slots ?? []) {
+        hydratedMap[slot.topic.id] = slot.topic;
+        if (slot.topic.block === "BAIXO_RISCO") {
+          hasLowRisk = true;
+        }
+      }
+    }
+
+    const firstPopulatedDay =
+      normalized.find((wd) => wd.slots.length > 0)?.dayOfWeek ?? "MONDAY";
+
     setDialogMode("edit");
     setEditingScheduleId(detail.id);
     setPlanId(detail.planId);
     setName(detail.name);
     setStartDate(detail.startDate);
+    setEndDate(detail.endDate);
+    setEndDateTouched(true);
     setTimezone(detail.timezone);
-    setAvailableDaysOfWeek([...detail.availableDaysOfWeek]);
-    setSlotsPerDay(detail.slotsPerDay);
-    setSlotWindows(
-      detail.slotWindows.map((w) => ({
-        slotIndex: w.slotIndex,
-        startTime: w.startTime,
-        endTime: w.endTime,
-        crossesMidnight: Boolean(w.crossesMidnight),
-      }))
-    );
-    setCycleTopicIds(detail.cycleSlots.map((slot) => slot.topicId));
+    setWeekDays(normalized);
+    setActiveDayOfWeek(firstPopulatedDay);
+    setHydratedSlotTopics(hydratedMap);
+    setCopyMenuOpen(false);
+    setCopyTargetDays([]);
     setCalendarExceptions(
-      detail.calendarExceptions.map((ex) => ({
+      (detail.calendarExceptions ?? []).map((ex) => ({
         exceptionDate: ex.exceptionDate,
         exceptionType: ex.exceptionType,
         reason: ex.reason ?? "",
+        sourceDayOfWeek: ex.sourceDayOfWeek ?? null,
       }))
     );
-    setProjectionHorizonDays(detail.projectionHorizonDays);
-    setShowLowRiskPicker(
-      detail.cycleSlots.some((slot) => slot.block === "BAIXO_RISCO")
-    );
+    setNewExDate(detail.startDate);
+    setNewExType("BLOCKED");
+    setNewExReason("");
+    setNewExSourceDay("");
+    setShowLowRiskPicker(hasLowRisk);
     setFormError(null);
+    setSlotErrorsByKey({});
+
     await onEnsurePlanDetail(detail.planId);
     setDialogOpen(true);
   }
 
   async function handlePlanChange(nextPlanId: string) {
     setPlanId(nextPlanId);
-    const detail = await onEnsurePlanDetail(nextPlanId);
-    const preselected = (detail?.principalTopics ?? [])
-      .filter((t) => !t.archived && t.status !== "DOMINADO")
-      .map((t) => t.id);
-    setCycleTopicIds(preselected);
-  }
-
-  function toggleDay(day: DayOfWeekIso) {
-    setAvailableDaysOfWeek((prev) =>
-      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+    setSlotErrorsByKey({});
+    setFormError(null);
+    const detail = nextPlanId ? await onEnsurePlanDetail(nextPlanId) : null;
+    const defaultTopicId =
+      (detail?.principalTopics ?? []).find(
+        (t) => !t.archived && t.status !== "DOMINADO"
+      )?.id ?? "";
+    setWeekDays((prev) =>
+      prev.map((wd) => ({
+        ...wd,
+        slots: wd.slots.map((s) => ({ ...s, topicId: defaultTopicId })),
+      }))
     );
   }
 
-  function updateSlotWindow(idx: number, patch: Partial<SlotWindowDto>) {
-    setSlotWindows((prev) =>
-      prev.map((w, i) => (i === idx ? { ...w, ...patch, slotIndex: i } : w))
+  function handleStartDateChange(nextStartDate: string) {
+    setStartDate(nextStartDate);
+    const year = Number(nextStartDate.slice(0, 4));
+    if (
+      dialogMode === "create" &&
+      !endDateTouched &&
+      /^\d{4}-\d{2}-\d{2}$/.test(nextStartDate) &&
+      year >= 1900 &&
+      year <= 2100
+    ) {
+      setEndDate(addDaysIso(nextStartDate, 28));
+    }
+  }
+
+  function updateDaySlots(
+    day: DayOfWeekIso,
+    updater: (prev: DaySlotDto[]) => DaySlotDto[]
+  ) {
+    setSlotErrorsByKey({});
+    setFormError(null);
+    setWeekDays((prev) =>
+      prev.map((wd) =>
+        wd.dayOfWeek === day ? { ...wd, slots: updater(wd.slots) } : wd
+      )
     );
   }
 
-  function moveCycleSlot(index: number, delta: -1 | 1) {
-    const target = index + delta;
-    if (target < 0 || target >= cycleTopicIds.length) return;
-    setCycleTopicIds((prev) => {
+  function handleAddSlotToActiveDay() {
+    if (activeDayQueue.slots.length >= MAX_SLOTS_PER_DAY) return;
+    const windowSuggestion = suggestNextSlotWindow(activeDayQueue.slots);
+    const defaultTopicId =
+      eligiblePrincipalTopics[0]?.id ??
+      (showLowRiskPicker ? eligibleLowRiskTopics[0]?.id : undefined) ??
+      "";
+    updateDaySlots(activeDayOfWeek, (prev) => [
+      ...prev,
+      {
+        ...windowSuggestion,
+        topicId: defaultTopicId,
+      },
+    ]);
+  }
+
+  function handlePatchSlot(slotIdx: number, patch: Partial<DaySlotDto>) {
+    updateDaySlots(activeDayOfWeek, (prev) =>
+      prev.map((slot, idx) => (idx === slotIdx ? { ...slot, ...patch } : slot))
+    );
+  }
+
+  function handleMoveSlot(slotIdx: number, delta: -1 | 1) {
+    const targetIdx = slotIdx + delta;
+    if (targetIdx < 0 || targetIdx >= activeDayQueue.slots.length) return;
+    updateDaySlots(activeDayOfWeek, (prev) => {
       const next = [...prev];
-      const [item] = next.splice(index, 1);
-      next.splice(target, 0, item);
+      const [moved] = next.splice(slotIdx, 1);
+      next.splice(targetIdx, 0, moved);
       return next;
     });
   }
 
-  function removeCycleSlot(index: number) {
-    setCycleTopicIds((prev) => prev.filter((_, i) => i !== index));
+  function handleDuplicateSlot(slotIdx: number) {
+    if (activeDayQueue.slots.length >= MAX_SLOTS_PER_DAY) return;
+    updateDaySlots(activeDayOfWeek, (prev) => {
+      const source = prev[slotIdx];
+      if (!source) return prev;
+      const suggestedWindow = suggestNextSlotWindow(prev);
+      const copy: DaySlotDto = {
+        startTime: suggestedWindow.startTime,
+        endTime: suggestedWindow.endTime,
+        crossesMidnight: suggestedWindow.crossesMidnight,
+        topicId: source.topicId,
+      };
+      const next = [...prev];
+      next.splice(slotIdx + 1, 0, copy);
+      return next;
+    });
   }
 
-  function addTopicToCycle(topicId: string) {
-    setCycleTopicIds((prev) => [...prev, topicId]);
+  function handleRemoveSlot(slotIdx: number) {
+    updateDaySlots(activeDayOfWeek, (prev) =>
+      prev.filter((_, idx) => idx !== slotIdx)
+    );
+  }
+
+  function toggleCopyTargetDay(day: DayOfWeekIso) {
+    setCopyTargetDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+    );
+  }
+
+  function handleApplyCopyToDays() {
+    if (copyTargetDays.length === 0) return;
+    const clonedSlots = activeDayQueue.slots.map((s) => ({ ...s }));
+    const targetSet = new Set(copyTargetDays);
+    setSlotErrorsByKey({});
+    setFormError(null);
+    setWeekDays((prev) =>
+      prev.map((wd) =>
+        targetSet.has(wd.dayOfWeek)
+          ? { ...wd, slots: clonedSlots.map((s) => ({ ...s })) }
+          : wd
+      )
+    );
+    setCopyMenuOpen(false);
+    setCopyTargetDays([]);
   }
 
   function handleAddException() {
     if (!newExDate) return;
     if (calendarExceptions.some((ex) => ex.exceptionDate === newExDate)) {
       setFormError("Já existe uma exceção cadastrada para esta data.");
+      return;
+    }
+    if (newExType === "AVAILABLE" && newExNeedsSourceDay && !newExSourceDay) {
+      setFormError(
+        "Selecione de qual dia da semana copiar os slots para este dia extra."
+      );
       return;
     }
     setFormError(null);
@@ -345,9 +593,14 @@ export function ScheduleManagerPanel({
         exceptionDate: newExDate,
         exceptionType: newExType,
         reason: newExReason.trim() || undefined,
+        sourceDayOfWeek:
+          newExType === "AVAILABLE" && newExSourceDay
+            ? newExSourceDay
+            : undefined,
       },
     ]);
     setNewExReason("");
+    setNewExSourceDay("");
   }
 
   function removeException(dateStr: string) {
@@ -362,25 +615,57 @@ export function ScheduleManagerPanel({
       planId,
       name,
       startDate,
+      endDate,
       timezone,
-      availableDaysOfWeek,
-      slotsPerDay,
-      slotWindows: slotWindows.map((w, i) => ({
-        slotIndex: i,
-        startTime: w.startTime,
-        endTime: w.endTime,
-        crossesMidnight: Boolean(w.crossesMidnight),
+      weekDays: weekDays.map((wd) => ({
+        dayOfWeek: wd.dayOfWeek,
+        slots: wd.slots.map((slot) => ({
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+          crossesMidnight: Boolean(slot.crossesMidnight),
+          topicId: slot.topicId,
+        })),
       })),
-      cycleTopicIds,
       calendarExceptions: calendarExceptions.map((ex) => ({
         exceptionDate: ex.exceptionDate,
         exceptionType: ex.exceptionType,
         reason: ex.reason?.trim() || undefined,
+        sourceDayOfWeek:
+          ex.exceptionType === "AVAILABLE"
+            ? (ex.sourceDayOfWeek ?? undefined)
+            : undefined,
       })),
-      projectionHorizonDays,
     });
 
     if (!parsed.success) {
+      const nextSlotErrors: Record<string, string> = {};
+      let firstErrorDay: DayOfWeekIso | null = null;
+
+      for (const issue of parsed.error.issues) {
+        if (
+          issue.path[0] === "weekDays" &&
+          typeof issue.path[1] === "number" &&
+          issue.path[2] === "slots" &&
+          typeof issue.path[3] === "number"
+        ) {
+          const dayIdx = issue.path[1];
+          const slotIdx = issue.path[3];
+          const dayId = weekDays[dayIdx]?.dayOfWeek;
+          if (dayId) {
+            if (!firstErrorDay) firstErrorDay = dayId;
+            const key = `${dayId}:${slotIdx}`;
+            if (!nextSlotErrors[key]) {
+              nextSlotErrors[key] = issue.message;
+            }
+          }
+        }
+      }
+
+      setSlotErrorsByKey(nextSlotErrors);
+      if (firstErrorDay && firstErrorDay !== activeDayOfWeek) {
+        setActiveDayOfWeek(firstErrorDay);
+      }
+
       setFormError(
         parsed.error.issues[0]?.message ||
           "Verifique os campos do cronograma antes de salvar."
@@ -388,6 +673,7 @@ export function ScheduleManagerPanel({
       return;
     }
 
+    setSlotErrorsByKey({});
     setFormError(null);
     setSubmitting(true);
     try {
@@ -413,15 +699,17 @@ export function ScheduleManagerPanel({
     }
   }
 
+  const isEndDateInPastInForm = Boolean(endDate && endDate < todayIso);
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4">
       {/* Multi-Schedule Manager Card */}
       <section
         aria-labelledby="schedules-panel-title"
         className="rounded-2xl border border-outline bg-surface p-4"
       >
         <div className="flex items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <h2
               id="schedules-panel-title"
               className="text-base font-semibold text-on-surface"
@@ -436,7 +724,7 @@ export function ScheduleManagerPanel({
             type="button"
             onClick={() => void openCreateModal()}
             disabled={plans.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Novo</span>
@@ -455,8 +743,8 @@ export function ScheduleManagerPanel({
               Nenhum cronograma configurado ainda
             </p>
             <p className="mt-1 text-xs text-muted">
-              Crie um cronograma para projetar seus tópicos 80/20 no calendário
-              com horários definidos.
+              Crie um cronograma com data fim e slots por dia da semana para
+              projetar seus tópicos 80/20 no calendário.
             </p>
           </div>
         ) : (
@@ -464,6 +752,10 @@ export function ScheduleManagerPanel({
             {schedules.map((sch) => {
               const isSelected = sch.id === selectedScheduleId;
               const isBusy = busyScheduleId === sch.id;
+              const hasPastEndWarning =
+                sch.warnings?.includes("END_DATE_IN_PAST") ||
+                sch.endDate < todayIso;
+
               return (
                 <li
                   key={sch.id}
@@ -488,11 +780,23 @@ export function ScheduleManagerPanel({
                       <p className="mt-0.5 truncate text-xs text-muted">
                         {sch.planTitle}
                       </p>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-on-surface-subtle tabular-nums">
-                        <span>{sch.slotsPerDay} slot(s)/dia</span>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-on-surface-subtle tabular-nums">
+                        <span>
+                          {formatDatePtBr(sch.startDate)} –{" "}
+                          {formatDatePtBr(sch.endDate)}
+                        </span>
                         <span>·</span>
-                        <span>{sch.activeSlotsCount} tópico(s) ativos</span>
+                        <span>{sch.weeklySlotsCount} slot(s)/semana</span>
                       </div>
+                      {hasPastEndWarning && (
+                        <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-warning-container px-2 py-0.5 text-[11px] font-medium text-warning-on-container">
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                          <span>
+                            Período encerrado — estenda a data fim para novas
+                            sessões
+                          </span>
+                        </p>
+                      )}
                     </button>
 
                     <div className="flex shrink-0 items-center gap-1">
@@ -566,106 +870,135 @@ export function ScheduleManagerPanel({
         )}
       </section>
 
-      {/* Fila Circular (80/20) Preview Card (mirrors Stitch design) */}
+      {/* Weekly Schedule Preview Card */}
       {selectedScheduleDetail && (
         <section
           aria-labelledby="cycle-preview-title"
           className="rounded-2xl border border-outline bg-surface p-4"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
               <h2
                 id="cycle-preview-title"
                 className="text-base font-semibold text-on-surface"
               >
-                Fila Circular (80/20)
+                Modelo Semanal (80/20)
               </h2>
-              <p className="text-xs text-muted">
-                {selectedScheduleDetail.name} · Início{" "}
-                {formatDatePtBr(selectedScheduleDetail.startDate)}
+              <p className="text-xs text-muted tabular-nums">
+                {selectedScheduleDetail.name} ·{" "}
+                {formatDatePtBr(selectedScheduleDetail.startDate)} –{" "}
+                {formatDatePtBr(selectedScheduleDetail.endDate)}
               </p>
             </div>
             <button
               type="button"
               onClick={() => void openEditModal(selectedScheduleDetail)}
-              className="inline-flex items-center gap-1 rounded-full bg-primary-container px-2.5 py-1 text-xs font-medium text-primary-on-container transition-opacity hover:opacity-90"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary-container px-2.5 py-1 text-xs font-medium text-primary-on-container transition-opacity hover:opacity-90"
             >
               <RefreshCw className="h-3 w-3" />
               <span>Editar ciclo</span>
             </button>
           </div>
 
+          {(selectedScheduleDetail.warnings?.includes("END_DATE_IN_PAST") ||
+            selectedScheduleDetail.endDate < todayIso) && (
+            <div
+              role="status"
+              className="mt-3 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-container px-3 py-2 text-xs text-warning-on-container"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                A data fim deste cronograma já passou. O histórico está
+                preservado; edite a data fim caso queira projetar novas sessões.
+              </span>
+            </div>
+          )}
+
           <div className="mt-3 flex flex-wrap gap-1">
             {DAYS_OF_WEEK.map((d) => {
-              const active =
-                selectedScheduleDetail.availableDaysOfWeek.includes(d.id);
+              const count =
+                selectedScheduleDetail.weekDays.find(
+                  (wd) => wd.dayOfWeek === d.id
+                )?.slots.length ?? 0;
+              const active = count > 0;
               return (
                 <span
                   key={d.id}
-                  className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                  className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
                     active
                       ? "bg-primary-container text-primary-on-container"
-                      : "bg-surface-subtle text-muted opacity-50"
+                      : "bg-surface-subtle text-muted opacity-55"
                   }`}
                 >
-                  {d.short}
+                  {d.short} ({count})
                 </span>
               );
             })}
           </div>
 
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {selectedScheduleDetail.slotWindows.map((w) => (
-              <span
-                key={w.slotIndex}
-                className="rounded-md border border-outline bg-surface-muted px-2 py-0.5 font-mono text-[11px] text-on-surface-subtle tabular-nums"
-              >
-                Slot {w.slotIndex + 1}: {w.startTime}–{w.endTime}
-                {w.crossesMidnight ? " (+1d)" : ""}
-              </span>
-            ))}
-          </div>
-
-          <ol className="mt-3 flex flex-col gap-1.5">
-            {selectedScheduleDetail.cycleSlots.map((slot, idx) => (
-              <li
-                key={`${slot.slotOrder}-${slot.topicId}`}
-                className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-2 ${
-                  !slot.eligibleForProjection
-                    ? "border-outline bg-surface-subtle/60 opacity-60"
-                    : slot.block === "PRINCIPAL"
-                      ? "border-outline bg-surface"
-                      : "border-outline bg-surface-muted"
-                }`}
-              >
-                <span
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs tabular-nums ${
-                    slot.status === "DOMINADO"
-                      ? "bg-success-container text-success-on-container"
-                      : "bg-primary-container text-primary-on-container"
-                  }`}
+          <div className="mt-3 flex flex-col gap-2.5">
+            {selectedScheduleDetail.weekDays.map((wd) => {
+              const dayMeta = DAY_META_BY_ID[wd.dayOfWeek];
+              return (
+                <div
+                  key={wd.dayOfWeek}
+                  className="rounded-xl border border-outline bg-surface-muted/35 p-2.5"
                 >
-                  {slot.status === "DOMINADO" ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    idx + 1
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-on-surface">
-                    {slot.title}
+                  <p className="mb-1.5 text-xs font-semibold text-on-surface">
+                    {dayMeta?.label ?? wd.dayOfWeek}
                   </p>
-                  <p className="truncate text-[11px] text-muted">
-                    {slot.subject}
-                    {slot.block === "BAIXO_RISCO" ? " · Baixo Risco" : ""}
-                    {!slot.eligibleForProjection
-                      ? " · Fora da projeção (Dominado/Arquivado)"
-                      : ""}
-                  </p>
+                  <ol className="flex flex-col gap-1.5">
+                    {wd.slots.map((slot) => (
+                      <li
+                        key={`${wd.dayOfWeek}-${slot.position}`}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 ${
+                          !slot.topic.eligibleForProjection
+                            ? "border-outline bg-surface-subtle/60 opacity-70"
+                            : slot.topic.block === "PRINCIPAL"
+                              ? "border-outline bg-surface"
+                              : "border-outline bg-surface-muted"
+                        }`}
+                      >
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] tabular-nums ${
+                            slot.topic.status === "DOMINADO"
+                              ? "bg-success-container text-success-on-container"
+                              : "bg-primary-container text-primary-on-container"
+                          }`}
+                        >
+                          {slot.topic.status === "DOMINADO" ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            slot.position + 1
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">
+                              {slot.startTime}–{slot.endTime}
+                              {slot.crossesMidnight ? " (+1d)" : ""}
+                            </span>
+                            <span className="truncate text-xs font-medium text-on-surface">
+                              {slot.topic.title}
+                            </span>
+                          </div>
+                          <p className="truncate text-[11px] text-muted">
+                            {slot.topic.subject}
+                            {slot.topic.block === "BAIXO_RISCO"
+                              ? " · Baixo Risco"
+                              : ""}
+                            {!slot.topic.eligibleForProjection
+                              ? " · Fora da projeção (Dominado/Arquivado)"
+                              : ""}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
                 </div>
-              </li>
-            ))}
-          </ol>
+              );
+            })}
+          </div>
 
           {selectedScheduleDetail.calendarExceptions.length > 0 && (
             <div className="mt-3 border-t border-outline pt-2.5">
@@ -675,20 +1008,29 @@ export function ScheduleManagerPanel({
                 {selectedScheduleDetail.calendarExceptions.length})
               </p>
               <div className="flex flex-wrap gap-1.5">
-                {selectedScheduleDetail.calendarExceptions.map((ex) => (
-                  <span
-                    key={ex.exceptionDate}
-                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] tabular-nums ${
-                      ex.exceptionType === "BLOCKED"
-                        ? "bg-warning-container text-warning-on-container"
-                        : "bg-success-container text-success-on-container"
-                    }`}
-                  >
-                    {formatDatePtBr(ex.exceptionDate)} ·{" "}
-                    {ex.exceptionType === "BLOCKED" ? "Folga" : "Extra"}
-                    {ex.reason ? ` (${ex.reason})` : ""}
-                  </span>
-                ))}
+                {selectedScheduleDetail.calendarExceptions.map((ex) => {
+                  const outOfRange =
+                    ex.exceptionDate < selectedScheduleDetail.startDate ||
+                    ex.exceptionDate > selectedScheduleDetail.endDate;
+                  return (
+                    <span
+                      key={ex.exceptionDate}
+                      className={`rounded-full px-2 py-0.5 font-mono text-[11px] tabular-nums ${
+                        ex.exceptionType === "BLOCKED"
+                          ? "bg-warning-container text-warning-on-container"
+                          : "bg-success-container text-success-on-container"
+                      }`}
+                    >
+                      {formatDatePtBr(ex.exceptionDate)} ·{" "}
+                      {ex.exceptionType === "BLOCKED" ? "Folga" : "Extra"}
+                      {ex.sourceDayOfWeek
+                        ? ` (fila ${DAY_META_BY_ID[ex.sourceDayOfWeek]?.short ?? ex.sourceDayOfWeek})`
+                        : ""}
+                      {ex.reason ? ` (${ex.reason})` : ""}
+                      {outOfRange ? " [Fora do período]" : ""}
+                    </span>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -723,27 +1065,27 @@ export function ScheduleManagerPanel({
           aria-modal="true"
           aria-labelledby="schedule-form-title"
         >
-          <div className="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-t-2xl border border-outline bg-surface shadow-elevated sm:rounded-2xl">
-            <div className="flex items-center justify-between border-b border-outline px-5 py-4">
-              <div>
+          <div className="flex max-h-[92vh] w-full max-w-2xl min-w-0 flex-col overflow-x-hidden rounded-t-2xl border border-outline bg-surface shadow-elevated sm:rounded-2xl">
+            <div className="flex items-center justify-between gap-2 border-b border-outline px-4 py-3.5 sm:px-5 sm:py-4">
+              <div className="min-w-0">
                 <h2
                   id="schedule-form-title"
-                  className="text-lg font-semibold text-on-surface"
+                  className="text-base font-semibold text-on-surface sm:text-lg"
                 >
                   {dialogMode === "create"
                     ? "Novo Cronograma Cíclico"
                     : "Editar Cronograma Cíclico"}
                 </h2>
                 <p className="text-xs text-muted">
-                  Alterações reprojetam apenas sessões futuras pendentes deste
-                  cronograma.
+                  Defina o período início–fim e monte a fila integrada de slots
+                  de cada dia da semana.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDialogOpen(false)}
                 aria-label="Fechar formulário"
-                className="rounded-full p-1.5 text-muted hover:bg-surface-subtle hover:text-on-surface"
+                className="shrink-0 rounded-full p-1.5 text-muted hover:bg-surface-subtle hover:text-on-surface"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -751,18 +1093,19 @@ export function ScheduleManagerPanel({
 
             <form
               onSubmit={handleSubmit}
-              className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 py-4"
+              noValidate
+              className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden px-4 py-4 sm:gap-5 sm:px-5"
             >
               {/* Plan + Name */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="flex flex-col gap-1 text-xs font-medium text-on-surface-subtle">
+                <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-on-surface-subtle">
                   <span>Plano de Estudos</span>
                   <select
                     value={planId}
                     onChange={(e) => void handlePlanChange(e.target.value)}
                     disabled={dialogMode === "edit"}
                     required
-                    className="rounded-lg border border-outline bg-surface px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none disabled:opacity-60"
+                    className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none disabled:opacity-60"
                   >
                     <option value="">Selecione um plano...</option>
                     {plans.map((p) => (
@@ -773,314 +1116,458 @@ export function ScheduleManagerPanel({
                   </select>
                 </label>
 
-                <label className="flex flex-col gap-1 text-xs font-medium text-on-surface-subtle">
+                <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-on-surface-subtle">
                   <span>Nome do cronograma</span>
                   <input
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Ex.: Turno Manhã — Núcleo 80/20"
+                    placeholder="Ex.: Turno Noite — Núcleo 80/20"
                     maxLength={120}
                     required
-                    className="rounded-lg border border-outline bg-surface px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
+                    className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
                   />
                 </label>
               </div>
 
-              {/* Start Date, Timezone, Horizon */}
+              {/* Start Date, End Date, Timezone */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <label className="flex flex-col gap-1 text-xs font-medium text-on-surface-subtle">
+                <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-on-surface-subtle">
                   <span>Data de início</span>
                   <input
                     type="date"
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => handleStartDateChange(e.target.value)}
                     required
-                    className="rounded-lg border border-outline bg-surface px-3 py-2 text-sm text-on-surface tabular-nums focus:border-primary focus:outline-none"
+                    className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-sm text-on-surface tabular-nums focus:border-primary focus:outline-none"
                   />
                 </label>
 
-                <label className="flex flex-col gap-1 text-xs font-medium text-on-surface-subtle">
+                <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-on-surface-subtle">
+                  <span>Data fim (inclusiva)</span>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => {
+                      setEndDateTouched(true);
+                      setEndDate(e.target.value);
+                    }}
+                    required
+                    className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 text-sm text-on-surface tabular-nums focus:border-primary focus:outline-none"
+                  />
+                </label>
+
+                <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-on-surface-subtle">
                   <span>Fuso horário (IANA)</span>
                   <input
                     type="text"
                     value={timezone}
                     onChange={(e) => setTimezone(e.target.value)}
                     required
-                    className="rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-xs text-on-surface focus:border-primary focus:outline-none"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1 text-xs font-medium text-on-surface-subtle">
-                  <span>Horizonte (7–90 dias)</span>
-                  <input
-                    type="number"
-                    min={7}
-                    max={90}
-                    value={projectionHorizonDays}
-                    onChange={(e) =>
-                      setProjectionHorizonDays(Number(e.target.value))
-                    }
-                    className="rounded-lg border border-outline bg-surface px-3 py-2 text-sm text-on-surface tabular-nums focus:border-primary focus:outline-none"
+                    className="w-full min-w-0 rounded-lg border border-outline bg-surface px-3 py-2 font-mono text-xs text-on-surface focus:border-primary focus:outline-none"
                   />
                 </label>
               </div>
 
-              {/* Days of Week */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-on-surface-subtle">
-                  Dias disponíveis da semana
-                </span>
+              {isEndDateInPastInForm && (
                 <div
-                  role="group"
-                  aria-label="Dias disponíveis da semana"
-                  className="flex flex-wrap gap-1.5"
+                  role="status"
+                  className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-container px-3 py-2 text-xs text-warning-on-container"
                 >
-                  {DAYS_OF_WEEK.map((d) => {
-                    const checked = availableDaysOfWeek.includes(d.id);
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    A data fim informada está no passado: ao salvar, o
+                    cronograma não terá sessões futuras pendentes, preservando
+                    100% do histórico já encerrado.
+                  </span>
+                </div>
+              )}
+
+              {/* Per-Weekday Integrated Slot Queues (Mobile-First 360px Chips) */}
+              <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-outline bg-surface-muted/40 p-3 sm:p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-semibold text-on-surface tabular-nums">
+                      Filas por dia da semana ({totalWeeklySlots} slot(s) na
+                      semana)
+                    </h3>
+                    <p className="text-[11px] text-muted">
+                      Dias sem slots ficam indisponíveis automaticamente.
+                    </p>
+                  </div>
+
+                  {eligibleLowRiskTopics.length > 0 && (
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-muted hover:text-on-surface">
+                      <input
+                        type="checkbox"
+                        checked={showLowRiskPicker}
+                        onChange={(e) => setShowLowRiskPicker(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-outline text-primary"
+                      />
+                      <span>
+                        Incluir Baixo Risco ({eligibleLowRiskTopics.length})
+                      </span>
+                    </label>
+                  )}
+                </div>
+
+                {/* Horizontally scrollable weekday chip bar (zero page overflow at 360px) */}
+                <div
+                  role="tablist"
+                  aria-label="Selecionar dia da semana"
+                  className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-1"
+                >
+                  {DAYS_OF_WEEK.map((day) => {
+                    const count =
+                      weekDays.find((wd) => wd.dayOfWeek === day.id)?.slots
+                        .length ?? 0;
+                    const isActiveTab = activeDayOfWeek === day.id;
                     return (
                       <button
-                        key={d.id}
+                        key={day.id}
                         type="button"
-                        aria-pressed={checked}
-                        aria-label={d.label}
-                        onClick={() => toggleDay(d.id)}
-                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                          checked
+                        role="tab"
+                        aria-selected={isActiveTab}
+                        data-testid={`weekday-chip-${day.id}`}
+                        onClick={() => {
+                          setActiveDayOfWeek(day.id);
+                          setCopyMenuOpen(false);
+                          setCopyTargetDays([]);
+                        }}
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          isActiveTab
                             ? "bg-primary text-primary-foreground"
-                            : "border border-outline bg-surface text-muted hover:bg-surface-subtle"
+                            : count > 0
+                              ? "border border-primary/40 bg-primary-container/60 text-primary-on-container"
+                              : "border border-outline bg-surface text-muted hover:bg-surface-subtle"
                         }`}
                       >
-                        {d.short}
+                        <span>{day.chipLabel}</span>
+                        <span
+                          className={`inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] tabular-nums ${
+                            isActiveTab
+                              ? "bg-primary-foreground/20 text-primary-foreground"
+                              : count > 0
+                                ? "bg-primary/15 text-primary-on-container"
+                                : "bg-surface-subtle text-muted"
+                          }`}
+                        >
+                          {count}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
-              </div>
 
-              {/* Slots per Day & Slot Time Windows */}
-              <div className="flex flex-col gap-2.5 rounded-xl border border-outline bg-surface-muted/50 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-on-surface">
-                    Janelas de horário por dia
-                  </span>
-                  <label className="inline-flex items-center gap-2 text-xs text-on-surface-subtle">
-                    <span>Slots por dia:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={12}
-                      value={slotsPerDay}
-                      onChange={(e) => {
-                        const n = Math.max(
-                          1,
-                          Math.min(12, Number(e.target.value) || 1)
-                        );
-                        setSlotsPerDay(n);
-                      }}
-                      className="w-16 rounded-lg border border-outline bg-surface px-2 py-1 text-center text-sm text-on-surface tabular-nums"
-                    />
-                  </label>
-                </div>
+                {/* Active Weekday Queue Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline pt-2.5">
+                  <div className="min-w-0">
+                    <span className="text-xs font-semibold text-on-surface">
+                      {DAY_META_BY_ID[activeDayOfWeek].label}
+                    </span>
+                    <span className="ml-2 font-mono text-[11px] text-muted tabular-nums">
+                      {activeDayQueue.slots.length === 0
+                        ? "(Indisponível)"
+                        : `(${activeDayQueue.slots.length}/${MAX_SLOTS_PER_DAY} slots)`}
+                    </span>
+                  </div>
 
-                <div className="flex flex-col gap-2">
-                  {slotWindows.map((w, idx) => (
-                    <div
-                      key={idx}
-                      className="flex flex-wrap items-center gap-2 rounded-lg border border-outline bg-surface p-2.5"
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeDayQueue.slots.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCopyMenuOpen((v) => !v);
+                          setCopyTargetDays([]);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs font-medium text-on-surface hover:bg-surface-subtle"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copiar para outros dias</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleAddSlotToActiveDay}
+                      disabled={
+                        activeDayQueue.slots.length >= MAX_SLOTS_PER_DAY
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
                     >
-                      <span className="w-14 font-mono text-xs font-semibold text-primary tabular-nums">
-                        Slot {idx + 1}
-                      </span>
-                      <input
-                        type="time"
-                        aria-label={`Hora de início do slot ${idx + 1}`}
-                        value={w.startTime}
-                        onChange={(e) =>
-                          updateSlotWindow(idx, { startTime: e.target.value })
-                        }
-                        required
-                        className="rounded-md border border-outline bg-surface px-2 py-1 text-xs text-on-surface tabular-nums"
-                      />
-                      <span className="text-xs text-muted">até</span>
-                      <input
-                        type="time"
-                        aria-label={`Hora de fim do slot ${idx + 1}`}
-                        value={w.endTime}
-                        onChange={(e) =>
-                          updateSlotWindow(idx, { endTime: e.target.value })
-                        }
-                        required
-                        className="rounded-md border border-outline bg-surface px-2 py-1 text-xs text-on-surface tabular-nums"
-                      />
-                      <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 text-xs text-on-surface-subtle">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(w.crossesMidnight)}
-                          onChange={(e) =>
-                            updateSlotWindow(idx, {
-                              crossesMidnight: e.target.checked,
-                            })
-                          }
-                          className="h-3.5 w-3.5 rounded border-outline text-primary"
-                        />
-                        <span>Cruza meia-noite (+1d)</span>
-                      </label>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Cycle Slots Builder (Pareto 80/20 pre-selection + optional Low-Risk) */}
-              <div className="flex flex-col gap-2.5 rounded-xl border border-outline p-3.5">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-xs font-semibold text-on-surface tabular-nums">
-                      Ordem da Fila Circular ({cycleTopicIds.length} slot(s))
-                    </h3>
-                    <p className="text-[11px] text-muted">
-                      Por padrão, apenas tópicos elegíveis do Bloco Principal
-                      (80/20) são pré-selecionados. Você pode repetir tópicos
-                      prioritários.
-                    </p>
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Adicionar slot</span>
+                    </button>
                   </div>
                 </div>
 
-                {cycleTopicIds.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-outline p-3 text-center text-xs text-muted">
-                    Adicione ao menos um tópico abaixo para montar o ciclo.
-                  </p>
+                {/* Multi-day Copy Popover / Panel */}
+                {copyMenuOpen && activeDayQueue.slots.length > 0 && (
+                  <div
+                    data-testid="copy-day-panel"
+                    className="flex flex-col gap-2.5 rounded-xl border border-primary/40 bg-surface p-3"
+                  >
+                    <p className="text-xs font-medium text-on-surface">
+                      Copiar os {activeDayQueue.slots.length} slot(s) de{" "}
+                      <strong>{DAY_META_BY_ID[activeDayOfWeek].label}</strong>{" "}
+                      para:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {DAYS_OF_WEEK.filter((d) => d.id !== activeDayOfWeek).map(
+                        (targetDay) => {
+                          const checked = copyTargetDays.includes(targetDay.id);
+                          return (
+                            <button
+                              key={targetDay.id}
+                              type="button"
+                              aria-pressed={checked}
+                              data-testid={`copy-target-${targetDay.id}`}
+                              onClick={() => toggleCopyTargetDay(targetDay.id)}
+                              className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                                checked
+                                  ? "bg-primary text-primary-foreground"
+                                  : "border border-outline bg-surface-muted text-on-surface-subtle hover:bg-surface-subtle"
+                              }`}
+                            >
+                              {targetDay.chipLabel}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCopyMenuOpen(false);
+                          setCopyTargetDays([]);
+                        }}
+                        className="rounded-lg border border-outline px-2.5 py-1 text-xs text-muted hover:text-on-surface"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={copyTargetDays.length === 0}
+                        onClick={handleApplyCopyToDays}
+                        className="rounded-lg bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                      >
+                        Aplicar cópia ({copyTargetDays.length})
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Active Weekday Slot Rows */}
+                {activeDayQueue.slots.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-outline bg-surface/60 p-4 text-center">
+                    <p className="text-xs font-medium text-on-surface">
+                      Nenhum slot configurado para{" "}
+                      {DAY_META_BY_ID[activeDayOfWeek].label}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      Este dia não receberá sessões projetadas. Clique em
+                      &ldquo;Adicionar slot&rdquo; para incluir horário e
+                      tópico.
+                    </p>
+                  </div>
                 ) : (
-                  <ol className="flex flex-col gap-1.5">
-                    {cycleTopicIds.map((tid, idx) => {
-                      const topic = topicMap.get(tid);
+                  <ol className="flex flex-col gap-2.5">
+                    {activeDayQueue.slots.map((slot, idx) => {
+                      const slotErr =
+                        slotErrorsByKey[`${activeDayOfWeek}:${idx}`] ?? null;
+                      const selectedTopic = slot.topicId
+                        ? (topicMap.get(slot.topicId) ?? null)
+                        : null;
+                      const isIneligibleTopic = Boolean(
+                        selectedTopic && !selectedTopic.eligibleForProjection
+                      );
+
                       return (
                         <li
-                          key={`${idx}-${tid}`}
-                          className="flex items-center gap-2 rounded-lg border border-outline bg-surface px-2.5 py-1.5"
+                          key={`${activeDayOfWeek}-${idx}`}
+                          data-testid={`day-slot-row-${idx}`}
+                          className={`flex min-w-0 flex-col gap-2.5 rounded-xl border bg-surface p-3 ${
+                            slotErr ? "border-error" : "border-outline"
+                          }`}
                         >
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary-container font-mono text-[11px] font-semibold text-primary-on-container tabular-nums">
-                            {idx + 1}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-medium text-on-surface">
-                              {topic ? topic.title : tid}
+                          {/* Slot Header + Reorder/Duplicate/Remove Controls */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center rounded-full bg-primary-container px-2 py-0.5 font-mono text-[11px] font-semibold text-primary-on-container tabular-nums">
+                                Slot {idx + 1}
+                              </span>
+                              {isIneligibleTopic && selectedTopic && (
+                                <span className="rounded-full bg-warning-container px-2 py-0.5 text-[10px] font-medium text-warning-on-container">
+                                  {selectedTopic.status === "DOMINADO"
+                                    ? "Dominado · fora da projeção"
+                                    : "Arquivado · fora da projeção"}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleMoveSlot(idx, -1)}
+                                disabled={idx === 0}
+                                aria-label={`Mover slot ${idx + 1} para cima`}
+                                className="rounded p-1 text-muted hover:bg-surface-subtle hover:text-on-surface disabled:opacity-30"
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveSlot(idx, 1)}
+                                disabled={
+                                  idx === activeDayQueue.slots.length - 1
+                                }
+                                aria-label={`Mover slot ${idx + 1} para baixo`}
+                                className="rounded p-1 text-muted hover:bg-surface-subtle hover:text-on-surface disabled:opacity-30"
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateSlot(idx)}
+                                disabled={
+                                  activeDayQueue.slots.length >=
+                                  MAX_SLOTS_PER_DAY
+                                }
+                                title="Duplicar slot"
+                                aria-label={`Duplicar slot ${idx + 1}`}
+                                className="rounded p-1 text-muted hover:bg-surface-subtle hover:text-primary disabled:opacity-30"
+                              >
+                                <CopyPlus className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveSlot(idx)}
+                                aria-label={`Remover slot ${idx + 1}`}
+                                className="rounded p-1 text-muted hover:bg-error-container hover:text-error"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Time Window Inputs (2-col responsive grid for 360px) */}
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-12 sm:items-end">
+                            <label className="flex min-w-0 flex-col gap-1 text-[11px] font-medium text-on-surface-subtle sm:col-span-4">
+                              <span>Início</span>
+                              <input
+                                type="time"
+                                aria-label={`Hora de início do slot ${idx + 1}`}
+                                value={slot.startTime}
+                                onChange={(e) =>
+                                  handlePatchSlot(idx, {
+                                    startTime: e.target.value,
+                                  })
+                                }
+                                required
+                                className="w-full min-w-0 rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface tabular-nums focus:border-primary focus:outline-none"
+                              />
+                            </label>
+
+                            <label className="flex min-w-0 flex-col gap-1 text-[11px] font-medium text-on-surface-subtle sm:col-span-4">
+                              <span>Fim</span>
+                              <input
+                                type="time"
+                                aria-label={`Hora de fim do slot ${idx + 1}`}
+                                value={slot.endTime}
+                                onChange={(e) =>
+                                  handlePatchSlot(idx, {
+                                    endTime: e.target.value,
+                                  })
+                                }
+                                required
+                                className="w-full min-w-0 rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface tabular-nums focus:border-primary focus:outline-none"
+                              />
+                            </label>
+
+                            <label className="col-span-2 inline-flex cursor-pointer items-center gap-1.5 pt-1 text-xs text-on-surface-subtle sm:col-span-4 sm:pb-2">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(slot.crossesMidnight)}
+                                onChange={(e) =>
+                                  handlePatchSlot(idx, {
+                                    crossesMidnight: e.target.checked,
+                                  })
+                                }
+                                className="h-3.5 w-3.5 rounded border-outline text-primary"
+                              />
+                              <span>Cruza meia-noite (+1d)</span>
+                            </label>
+                          </div>
+
+                          {/* Integrated Pareto 80/20 Topic Selector */}
+                          <label className="flex min-w-0 flex-col gap-1 text-[11px] font-medium text-on-surface-subtle">
+                            <span>Conteúdo / Tópico (80/20)</span>
+                            <select
+                              aria-label={`Tópico do slot ${idx + 1}`}
+                              value={slot.topicId}
+                              onChange={(e) =>
+                                handlePatchSlot(idx, {
+                                  topicId: e.target.value,
+                                })
+                              }
+                              required
+                              className="w-full min-w-0 rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface focus:border-primary focus:outline-none"
+                            >
+                              <option value="">Selecione o tópico...</option>
+
+                              {isIneligibleTopic && selectedTopic && (
+                                <optgroup label="Tópico atual (Inelegível para novas sessões)">
+                                  <option value={selectedTopic.id}>
+                                    {selectedTopic.subject}:{" "}
+                                    {selectedTopic.title} (
+                                    {selectedTopic.status === "DOMINADO"
+                                      ? "Dominado"
+                                      : "Arquivado"}
+                                    )
+                                  </option>
+                                </optgroup>
+                              )}
+
+                              <optgroup label="Bloco Principal (80/20)">
+                                {eligiblePrincipalTopics.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.subject}: {t.title}
+                                  </option>
+                                ))}
+                              </optgroup>
+
+                              {(showLowRiskPicker ||
+                                selectedTopic?.block === "BAIXO_RISCO") &&
+                                eligibleLowRiskTopics.length > 0 && (
+                                  <optgroup label="Baixo Risco (Opcional)">
+                                    {eligibleLowRiskTopics.map((t) => (
+                                      <option key={t.id} value={t.id}>
+                                        {t.subject}: {t.title}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                            </select>
+                          </label>
+
+                          {slotErr && (
+                            <p
+                              role="alert"
+                              className="text-[11px] font-medium text-error"
+                            >
+                              {slotErr}
                             </p>
-                            {topic && (
-                              <p className="truncate text-[11px] text-muted">
-                                {topic.subject} ·{" "}
-                                {topic.block === "PRINCIPAL"
-                                  ? "Principal 80/20"
-                                  : "Baixo Risco"}
-                              </p>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => moveCycleSlot(idx, -1)}
-                              disabled={idx === 0}
-                              aria-label="Mover para cima"
-                              className="rounded p-1 text-muted hover:bg-surface-subtle hover:text-on-surface disabled:opacity-30"
-                            >
-                              <ArrowUp className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => moveCycleSlot(idx, 1)}
-                              disabled={idx === cycleTopicIds.length - 1}
-                              aria-label="Mover para baixo"
-                              className="rounded p-1 text-muted hover:bg-surface-subtle hover:text-on-surface disabled:opacity-30"
-                            >
-                              <ArrowDown className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => addTopicToCycle(tid)}
-                              title="Repetir tópico no ciclo"
-                              aria-label="Repetir tópico no ciclo"
-                              className="rounded p-1 text-muted hover:bg-surface-subtle hover:text-primary"
-                            >
-                              <CopyPlus className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeCycleSlot(idx)}
-                              aria-label="Remover do ciclo"
-                              className="rounded p-1 text-muted hover:bg-error-container hover:text-error"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          )}
                         </li>
                       );
                     })}
                   </ol>
                 )}
-
-                {/* Add Principal Topics */}
-                <div className="mt-1">
-                  <p className="mb-1.5 text-[11px] font-semibold text-primary">
-                    Adicionar do Bloco Principal (80/20)
-                  </p>
-                  {eligiblePrincipalTopics.length === 0 ? (
-                    <p className="text-[11px] text-muted">
-                      Nenhum tópico elegível no Bloco Principal deste plano.
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {eligiblePrincipalTopics.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => addTopicToCycle(t.id)}
-                          className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary-container/50 px-2.5 py-1 text-[11px] font-medium text-primary-on-container hover:bg-primary-container"
-                        >
-                          <Plus className="h-3 w-3" />
-                          <span>
-                            {t.subject}: {t.title}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Explicit Optional Low-Risk Section */}
-                {eligibleLowRiskTopics.length > 0 && (
-                  <div className="mt-1 border-t border-outline pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowLowRiskPicker((v) => !v)}
-                      className="text-[11px] font-medium text-muted underline-offset-2 hover:text-on-surface hover:underline"
-                    >
-                      {showLowRiskPicker
-                        ? "Ocultar tópicos de Baixo Risco"
-                        : `Incluir opcionalmente tópicos de Baixo Risco (${eligibleLowRiskTopics.length})`}
-                    </button>
-                    {showLowRiskPicker && (
-                      <div className="mt-2 flex flex-wrap gap-1.5 rounded-lg bg-surface-muted p-2">
-                        {eligibleLowRiskTopics.map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => addTopicToCycle(t.id)}
-                            className="inline-flex items-center gap-1 rounded-full border border-outline bg-surface px-2.5 py-1 text-[11px] text-on-surface-muted hover:text-on-surface"
-                          >
-                            <Plus className="h-3 w-3" />
-                            <span>
-                              {t.subject}: {t.title}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
 
-              {/* Calendar Exceptions */}
-              <div className="flex flex-col gap-2 rounded-xl border border-outline bg-surface-muted/40 p-3.5">
+              {/* Calendar Exceptions (with conditional sourceDayOfWeek & out-of-range badge) */}
+              <div className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-outline bg-surface-muted/40 p-3 sm:p-3.5">
                 <span className="text-xs font-semibold text-on-surface">
                   Exceções de calendário (folgas ou dias extras)
                 </span>
@@ -1090,7 +1577,7 @@ export function ScheduleManagerPanel({
                     aria-label="Data da exceção de calendário"
                     value={newExDate}
                     onChange={(e) => setNewExDate(e.target.value)}
-                    className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface tabular-nums sm:col-span-3"
+                    className="w-full min-w-0 rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface tabular-nums sm:col-span-3"
                   />
                   <select
                     aria-label="Tipo de exceção de calendário"
@@ -1098,7 +1585,7 @@ export function ScheduleManagerPanel({
                     onChange={(e) =>
                       setNewExType(e.target.value as CalendarExceptionType)
                     }
-                    className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface sm:col-span-3"
+                    className="w-full min-w-0 rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface sm:col-span-3"
                   >
                     <option value="BLOCKED">Folga (Bloqueado)</option>
                     <option value="AVAILABLE">Dia extra (Liberado)</option>
@@ -1110,7 +1597,7 @@ export function ScheduleManagerPanel({
                     onChange={(e) => setNewExReason(e.target.value)}
                     placeholder="Motivo opcional (ex.: Feriado)"
                     maxLength={160}
-                    className="rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface sm:col-span-4"
+                    className="w-full min-w-0 rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface sm:col-span-4"
                   />
                   <button
                     type="button"
@@ -1121,33 +1608,79 @@ export function ScheduleManagerPanel({
                   </button>
                 </div>
 
+                {newExType === "AVAILABLE" && (
+                  <label className="flex min-w-0 flex-col gap-1 text-[11px] text-on-surface-subtle">
+                    <span>
+                      {newExNeedsSourceDay
+                        ? "Copiar fila de qual dia? (obrigatório: o dia selecionado não possui slots próprios)"
+                        : "Copiar fila de outro dia da semana (opcional)"}
+                    </span>
+                    <select
+                      aria-label="Dia de origem para o dia extra"
+                      value={newExSourceDay}
+                      onChange={(e) =>
+                        setNewExSourceDay(e.target.value as DayOfWeekIso | "")
+                      }
+                      className="w-full min-w-0 rounded-lg border border-outline bg-surface px-2.5 py-1.5 text-xs text-on-surface"
+                    >
+                      <option value="">
+                        {newExNeedsSourceDay
+                          ? "Selecione um dia com slots..."
+                          : "Usar slots do próprio dia da semana"}
+                      </option>
+                      {populatedDays.map((dayId) => (
+                        <option key={dayId} value={dayId}>
+                          {DAY_META_BY_ID[dayId].label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
                 {calendarExceptions.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    {calendarExceptions.map((ex) => (
-                      <span
-                        key={ex.exceptionDate}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-surface px-2.5 py-1 text-[11px] text-on-surface"
-                      >
-                        <span className="font-mono tabular-nums">
-                          {formatDatePtBr(ex.exceptionDate)}
-                        </span>
-                        <span>·</span>
-                        <span>
-                          {ex.exceptionType === "BLOCKED" ? "Folga" : "Extra"}
-                        </span>
-                        {ex.reason && (
-                          <span className="text-muted">({ex.reason})</span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => removeException(ex.exceptionDate)}
-                          aria-label={`Remover exceção ${ex.exceptionDate}`}
-                          className="text-muted hover:text-error"
+                    {calendarExceptions.map((ex) => {
+                      const outOfRange =
+                        Boolean(startDate && ex.exceptionDate < startDate) ||
+                        Boolean(endDate && ex.exceptionDate > endDate);
+                      return (
+                        <span
+                          key={ex.exceptionDate}
+                          className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-full border border-outline bg-surface px-2.5 py-1 text-[11px] text-on-surface"
                         >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
-                    ))}
+                          <span className="font-mono tabular-nums">
+                            {formatDatePtBr(ex.exceptionDate)}
+                          </span>
+                          <span>·</span>
+                          <span>
+                            {ex.exceptionType === "BLOCKED" ? "Folga" : "Extra"}
+                          </span>
+                          {ex.sourceDayOfWeek && (
+                            <span className="text-primary">
+                              (fila {DAY_META_BY_ID[ex.sourceDayOfWeek].short})
+                            </span>
+                          )}
+                          {ex.reason && (
+                            <span className="truncate text-muted">
+                              ({ex.reason})
+                            </span>
+                          )}
+                          {outOfRange && (
+                            <span className="rounded bg-warning-container px-1.5 py-0.5 text-[10px] font-semibold text-warning-on-container">
+                              Fora do período
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removeException(ex.exceptionDate)}
+                            aria-label={`Remover exceção ${ex.exceptionDate}`}
+                            className="text-muted hover:text-error"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1162,19 +1695,19 @@ export function ScheduleManagerPanel({
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 border-t border-outline pt-3">
+              <div className="flex flex-col-reverse gap-2 border-t border-outline pt-3 sm:flex-row sm:items-center sm:justify-end">
                 <button
                   type="button"
                   onClick={() => setDialogOpen(false)}
                   disabled={submitting}
-                  className="rounded-lg border border-outline bg-surface px-4 py-2 text-sm font-medium text-on-surface hover:bg-surface-subtle"
+                  className="w-full rounded-lg border border-outline bg-surface px-4 py-2 text-sm font-medium text-on-surface hover:bg-surface-subtle sm:w-auto"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                  className="w-full rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50 sm:w-auto"
                 >
                   {submitting
                     ? "Salvando..."

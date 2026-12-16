@@ -11,8 +11,20 @@ public record RescheduleOutcome(
         ScheduledSession closedSession,
         StudyExecutionLog immutableLogEntry,
         List<UUID> sessionsToRemove,
-        List<ScheduledSession> sessionsToCreateOrUpdate
+        List<ScheduledSession> sessionsToCreateOrUpdate,
+        int unplacedCount,
+        boolean noSlotAvailable
 ) {
+
+    public RescheduleOutcome(
+            ScheduledSession closedSession,
+            StudyExecutionLog immutableLogEntry,
+            List<UUID> sessionsToRemove,
+            List<ScheduledSession> sessionsToCreateOrUpdate
+    ) {
+        this(closedSession, immutableLogEntry, sessionsToRemove, sessionsToCreateOrUpdate, 0, false);
+    }
+
     public RescheduleOutcome {
         Objects.requireNonNull(closedSession, "closedSession must not be null");
         Objects.requireNonNull(immutableLogEntry, "immutableLogEntry must not be null");
@@ -20,6 +32,8 @@ public record RescheduleOutcome(
         sessionsToCreateOrUpdate = sessionsToCreateOrUpdate == null
                 ? List.of()
                 : List.copyOf(sessionsToCreateOrUpdate);
+        if (unplacedCount < 0) {
+            throw new IllegalArgumentException("unplacedCount must be >= 0");
+        }
     }
 }
-

@@ -2,6 +2,7 @@ package com.cursocron.domain.model;
 
 import com.cursocron.domain.exception.DomainValidationException;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.UUID;
 
@@ -9,8 +10,18 @@ public record ScheduleCalendarException(
         UUID id,
         LocalDate exceptionDate,
         CalendarExceptionType exceptionType,
-        String reason
+        String reason,
+        DayOfWeek sourceDayOfWeek
 ) {
+
+    public ScheduleCalendarException(
+            UUID id,
+            LocalDate exceptionDate,
+            CalendarExceptionType exceptionType,
+            String reason
+    ) {
+        this(id, exceptionDate, exceptionType, reason, null);
+    }
 
     public ScheduleCalendarException {
         if (id == null) {
@@ -29,6 +40,8 @@ public record ScheduleCalendarException(
             }
             reason = trimmed.isEmpty() ? null : trimmed;
         }
+        if (exceptionType == CalendarExceptionType.BLOCKED) {
+            sourceDayOfWeek = null;
+        }
     }
 }
-

@@ -303,7 +303,7 @@ export default function TodayPage() {
     setMissingSession(true);
     setMissError(null);
     try {
-      await missSession(sessionId, {
+      const result = await missSession(sessionId, {
         strategy,
         referenceDate: dashboard?.referenceDate ?? getLocalReferenceDate(),
       });
@@ -322,7 +322,17 @@ export default function TodayPage() {
       });
 
       setSessionToMiss(null);
-      setActionHint(STRATEGY_FEEDBACK_LABELS[strategy]);
+      if (result.noSlotAvailable) {
+        setActionHint(
+          "Sessão registrada como não concluída. Não há slot livre disponível até a data fim do cronograma; a agenda futura foi mantida intacta."
+        );
+      } else if (result.unplacedCount > 0) {
+        setActionHint(
+          `Sessão registrada como não concluída (Empurrar fila). Atenção: ${result.unplacedCount} item(ns) excederam a data fim do cronograma e não foram agendados fora do período.`
+        );
+      } else {
+        setActionHint(STRATEGY_FEEDBACK_LABELS[strategy]);
+      }
       await loadDashboard();
     } catch (err) {
       const message =
@@ -473,13 +483,17 @@ export default function TodayPage() {
                     type="button"
                     aria-pressed={isSelected}
                     onClick={() => handleScheduleFilter(sch.id)}
-                    className={`px-3 py-1 rounded-full text-xs font-medium transition-colors duration-100 ${
+                    className={`inline-flex flex-wrap items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors duration-100 ${
                       isSelected
                         ? "bg-primary text-primary-foreground"
                         : "bg-surface border border-outline text-on-surface-subtle hover:bg-surface-subtle"
                     }`}
                   >
-                    {sch.name}
+                    <span>{sch.name}</span>
+                    <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                      ({formatDatePtBr(sch.startDate)} –{" "}
+                      {formatDatePtBr(sch.endDate)})
+                    </span>
                   </button>
                 );
               })}

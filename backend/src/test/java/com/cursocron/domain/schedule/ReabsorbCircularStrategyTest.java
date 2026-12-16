@@ -2,12 +2,11 @@ package com.cursocron.domain.schedule;
 
 import com.cursocron.domain.model.CalendarExceptionType;
 import com.cursocron.domain.model.CyclicSchedule;
-import com.cursocron.domain.model.CyclicSchedule.CycleSlot;
+import com.cursocron.domain.model.DaySlot;
 import com.cursocron.domain.model.ExecutionOutcome;
 import com.cursocron.domain.model.ParetoBlock;
 import com.cursocron.domain.model.RescheduleStrategy;
 import com.cursocron.domain.model.ScheduleCalendarException;
-import com.cursocron.domain.model.ScheduleSlotWindow;
 import com.cursocron.domain.model.ScheduleStatus;
 import com.cursocron.domain.model.ScheduledSession;
 import com.cursocron.domain.model.SessionStatus;
@@ -29,7 +28,6 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,7 +45,7 @@ class ReabsorbCircularStrategyTest {
     private StudyTopic topicA;
     private StudyTopic topicB;
     private StudyTopic topicC;
-    private StudyTopic topicD;
+    private StudyTopic dominatedTopic;
 
     @BeforeEach
     void setUp() {
@@ -57,42 +55,48 @@ class ReabsorbCircularStrategyTest {
         topicA = createTopic("Direito Administrativo", "Atos", TopicStatus.EM_ANDAMENTO);
         topicB = createTopic("Direito Constitucional", "Direitos Fundamentais", TopicStatus.NAO_INICIADO);
         topicC = createTopic("Português", "Sintaxe", TopicStatus.NAO_INICIADO);
-        topicD = createTopic("TI", "APIs REST", TopicStatus.NAO_INICIADO);
+        dominatedTopic = createTopic("TI", "APIs REST", TopicStatus.DOMINADO);
     }
 
     @Test
-    @DisplayName("REABSORB_CIRCULAR: Deve alocar no primeiro slot livre intermediário da volta atual sem tocar na volta corrente nem nas voltas futuras")
-    void shouldAllocateInFirstIntermediateFreeSlotWithinCurrentRoundWithoutTouchingOtherSessions() {
+    @DisplayName("REABSORB_CIRCULAR: Deve alocar no primeiro slot livre do modelo <= endDate (ex.: exceção AVAILABLE ou slot de tópico DOMINADO) sem alterar nenhuma sessão existente")
+    void shouldAllocateInFirstFreeModelSlotUpToEndDateWithoutTouchingExistingSessions() {
         LocalDate mon = LocalDate.of(2026, 12, 14);
         LocalDate tue = LocalDate.of(2026, 12, 15);
-        LocalDate wed = LocalDate.of(2026, 12, 16); // free intermediate slot (e.g. AVAILABLE exception or unallocated)
+        LocalDate wedExtra = LocalDate.of(2026, 12, 16); // AVAILABLE exception borrowing MONDAY's slot
         LocalDate thu = LocalDate.of(2026, 12, 17);
         LocalDate fri = LocalDate.of(2026, 12, 18);
 
-        CyclicSchedule schedule = buildSchedule(
+        CyclicSchedule schedule = new CyclicSchedule(
+                scheduleId,
+                planId,
+                "Turno Principal — 80/20",
+                ScheduleStatus.ATIVO,
                 mon,
-                Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
+                LocalDate.of(2026, 12, 31),
+                SAO_PAULO,
                 List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2)
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.TUESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicB.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.THURSDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicC.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.FRIDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id())
                 ),
-                // Wed 12-16 was freed as an extra AVAILABLE day inside Round 1!
                 List.of(new ScheduleCalendarException(
-                        UUID.randomUUID(), wed, CalendarExceptionType.AVAILABLE, "Horário extra liberado"
-                ))
+                        UUID.randomUUID(), wedExtra, CalendarExceptionType.AVAILABLE, "Horário extra liberado", DayOfWeek.MONDAY
+                )),
+                FIXED_NOW,
+                FIXED_NOW
         );
 
         ScheduledSession r1MonA = session(topicA.id(), mon, 0, 1, 0, SessionStatus.PENDENTE);
         ScheduledSession r1TueB = session(topicB.id(), tue, 0, 1, 1, SessionStatus.PENDENTE);
         ScheduledSession r1ThuC = session(topicC.id(), thu, 0, 1, 2, SessionStatus.PENDENTE);
-        ScheduledSession r2FriA = session(topicA.id(), fri, 0, 2, 0, SessionStatus.PENDENTE);
+        ScheduledSession r1FriA = session(topicA.id(), fri, 0, 1, 3, SessionStatus.PENDENTE);
 
         RescheduleOutcome outcome = engine.applyMissedSessionStrategy(
                 schedule,
                 List.of(topicA, topicB, topicC),
-                List.of(r1MonA, r1TueB, r1ThuC, r2FriA),
+                List.of(r1MonA, r1TueB, r1ThuC, r1FriA),
                 r1MonA.id(),
                 RescheduleStrategy.REABSORB_CIRCULAR,
                 mon,
@@ -102,173 +106,124 @@ class ReabsorbCircularStrategyTest {
         assertThat(outcome.closedSession().status()).isEqualTo(SessionStatus.NAO_CONCLUIDO);
         assertThat(outcome.immutableLogEntry().outcome()).isEqualTo(ExecutionOutcome.NAO_CONCLUIDO);
         assertThat(outcome.immutableLogEntry().rescheduleStrategy()).isEqualTo(RescheduleStrategy.REABSORB_CIRCULAR);
+        assertThat(outcome.noSlotAvailable()).isFalse();
+        assertThat(outcome.unplacedCount()).isZero();
 
-        // Zero sessions removed — Round 1 (Tue B, Thu C) and Round 2 (Fri A) remain 100% untouched!
+        // Zero sessions removed — all existing sessions keep exact IDs & dates!
         assertThat(outcome.sessionsToRemove()).isEmpty();
 
-        // Only 1 reabsorbed session inserted into the free Wed slot inside Round 1
         assertThat(outcome.sessionsToCreateOrUpdate()).hasSize(1);
         ScheduledSession reabsorbed = outcome.sessionsToCreateOrUpdate().getFirst();
         assertThat(reabsorbed.topicId()).isEqualTo(topicA.id());
-        assertThat(reabsorbed.scheduledDate()).isEqualTo(wed);
-        assertThat(reabsorbed.cycleRound()).isEqualTo(1);
-        assertThat(reabsorbed.cyclePosition()).isEqualTo(0);
+        assertThat(reabsorbed.scheduledDate()).isEqualTo(wedExtra);
         assertThat(reabsorbed.isReabsorbed()).isTrue();
         assertThat(reabsorbed.reabsorbedOrder()).isEqualTo(1);
         assertThat(reabsorbed.status()).isEqualTo(SessionStatus.PENDENTE);
     }
 
     @Test
-    @DisplayName("REABSORB_CIRCULAR: Quando não há slot livre intermediário, deve inserir ao final da volta atual preservando 100% a volta corrente e reprojetar apenas voltas futuras")
-    void shouldAppendToEndOfCurrentRoundPreservingCurrentRoundAndCleanlyReprojectingFutureRounds() {
+    @DisplayName("REABSORB_CIRCULAR: Deve aproveitar slots livres gerados por tópicos DOMINADO em ordem FIFO")
+    void shouldReuseFreeSlotsFromDominatedTopicsInStrictFifoOrder() {
         LocalDate mon = LocalDate.of(2026, 12, 14);
         LocalDate tue = LocalDate.of(2026, 12, 15);
         LocalDate wed = LocalDate.of(2026, 12, 16);
-        LocalDate thu = LocalDate.of(2026, 12, 17);
-        LocalDate fri = LocalDate.of(2026, 12, 18);
-        LocalDate nextMon = LocalDate.of(2026, 12, 21);
-        LocalDate nextTue = LocalDate.of(2026, 12, 22);
 
-        CyclicSchedule schedule = buildSchedule(
+        // Monday has 2 slots (A, B); Tuesday & Wednesday have slots configured with dominatedTopic (thus unoccupied in projected sessions!)
+        CyclicSchedule schedule = new CyclicSchedule(
+                scheduleId,
+                planId,
+                "Turno Principal — 80/20",
+                ScheduleStatus.ATIVO,
                 mon,
-                Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
+                LocalDate.of(2026, 12, 20),
+                SAO_PAULO,
                 List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2)
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(8, 0), LocalTime.of(9, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 1, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicB.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.TUESDAY, 0, LocalTime.of(8, 0), LocalTime.of(9, 0), false, dominatedTopic.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.WEDNESDAY, 0, LocalTime.of(8, 0), LocalTime.of(9, 0), false, dominatedTopic.id())
                 ),
-                List.of()
+                List.of(),
+                FIXED_NOW,
+                FIXED_NOW
         );
 
-        // Round 1: Mon(A), Tue(B), Wed(C) | Round 2: Thu(A), Fri(B), NextMon(C)
-        ScheduledSession r1MonA = session(topicA.id(), mon, 0, 1, 0, SessionStatus.PENDENTE);
-        ScheduledSession r1TueB = session(topicB.id(), tue, 0, 1, 1, SessionStatus.PENDENTE);
-        ScheduledSession r1WedC = session(topicC.id(), wed, 0, 1, 2, SessionStatus.PENDENTE);
-        ScheduledSession r2ThuA = session(topicA.id(), thu, 0, 2, 0, SessionStatus.PENDENTE);
-        ScheduledSession r2FriB = session(topicB.id(), fri, 0, 2, 1, SessionStatus.PENDENTE);
-        ScheduledSession r2MonC = session(topicC.id(), nextMon, 0, 2, 2, SessionStatus.PENDENTE);
+        ScheduledSession mon0A = session(topicA.id(), mon, 0, 1, 0, SessionStatus.PENDENTE);
+        ScheduledSession mon1B = session(topicB.id(), mon, 1, 1, 1, SessionStatus.PENDENTE);
+        List<StudyTopic> topics = List.of(topicA, topicB, dominatedTopic);
+        List<ScheduledSession> initial = List.of(mon0A, mon1B);
+
+        RescheduleOutcome firstOutcome = engine.applyMissedSessionStrategy(
+                schedule, topics, initial, mon0A.id(), RescheduleStrategy.REABSORB_CIRCULAR, mon, FIXED_NOW
+        );
+        List<ScheduledSession> afterFirst = applyOutcomeInMemory(initial, firstOutcome);
+
+        RescheduleOutcome secondOutcome = engine.applyMissedSessionStrategy(
+                schedule, topics, afterFirst, mon1B.id(), RescheduleStrategy.REABSORB_CIRCULAR, mon, FIXED_NOW
+        );
+        List<ScheduledSession> finalState = applyOutcomeInMemory(afterFirst, secondOutcome);
+
+        List<ScheduledSession> reabsorbed = finalState.stream()
+                .filter(ScheduledSession::isReabsorbed)
+                .toList();
+        assertThat(reabsorbed)
+                .extracting(
+                        ScheduledSession::topicId,
+                        ScheduledSession::scheduledDate,
+                        ScheduledSession::reabsorbedOrder
+                )
+                .containsExactly(
+                        tuple(topicA.id(), tue, 1),
+                        tuple(topicB.id(), wed, 2)
+                );
+    }
+
+    @Test
+    @DisplayName("REABSORB_CIRCULAR (US1): Quando não há slot livre até endDate, deve comportar-se como KEEP_AS_IS e retornar noSlotAvailable = true")
+    void shouldFallbackToKeepAsIsWithNoSlotAvailableWhenNoFreeSlotUpToEndDate() {
+        LocalDate mon = LocalDate.of(2026, 12, 14);
+        LocalDate tue = LocalDate.of(2026, 12, 15);
+        LocalDate wedEnd = LocalDate.of(2026, 12, 16);
+
+        CyclicSchedule schedule = new CyclicSchedule(
+                scheduleId,
+                planId,
+                "Turno Principal — 80/20",
+                ScheduleStatus.ATIVO,
+                mon,
+                wedEnd,
+                SAO_PAULO,
+                List.of(
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.TUESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicB.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.WEDNESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicC.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.THURSDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id())
+                ),
+                List.of(),
+                FIXED_NOW,
+                FIXED_NOW
+        );
+
+        // Every slot up to wedEnd is already occupied; Thursday is after endDate so it MUST NOT be used!
+        ScheduledSession sMon = session(topicA.id(), mon, 0, 1, 0, SessionStatus.PENDENTE);
+        ScheduledSession sTue = session(topicB.id(), tue, 0, 1, 1, SessionStatus.PENDENTE);
+        ScheduledSession sWed = session(topicC.id(), wedEnd, 0, 1, 2, SessionStatus.PENDENTE);
 
         RescheduleOutcome outcome = engine.applyMissedSessionStrategy(
                 schedule,
                 List.of(topicA, topicB, topicC),
-                List.of(r1MonA, r1TueB, r1WedC, r2ThuA, r2FriB, r2MonC),
-                r1MonA.id(),
+                List.of(sMon, sTue, sWed),
+                sMon.id(),
                 RescheduleStrategy.REABSORB_CIRCULAR,
                 mon,
                 FIXED_NOW
         );
 
-        // Current round sessions (Tue B, Wed C) MUST NOT be removed (zero domino effect in current round)
-        assertThat(outcome.sessionsToRemove())
-                .containsExactlyInAnyOrder(r2ThuA.id(), r2FriB.id(), r2MonC.id())
-                .doesNotContain(r1TueB.id(), r1WedC.id(), r1MonA.id());
-
-        // Created sessions: Reabsorbed A at Thu (end of Round 1), followed by clean Round 2 on Fri(A), NextMon(B), NextTue(C)
-        assertThat(outcome.sessionsToCreateOrUpdate())
-                .extracting(
-                        ScheduledSession::topicId,
-                        ScheduledSession::scheduledDate,
-                        ScheduledSession::cycleRound,
-                        ScheduledSession::isReabsorbed,
-                        ScheduledSession::reabsorbedOrder
-                )
-                .containsExactly(
-                        tuple(topicA.id(), thu, 1, true, 1),
-                        tuple(topicA.id(), fri, 2, false, null),
-                        tuple(topicB.id(), nextMon, 2, false, null),
-                        tuple(topicC.id(), nextTue, 2, false, null)
-                );
-    }
-
-    @Test
-    @DisplayName("REABSORB_CIRCULAR: Múltiplos tópicos do mesmo dia reabsorvidos devem preservar ordem relativa FIFO (reabsorbedOrder)")
-    void shouldPreserveRelativeFifoOrderWhenMultipleTopicsFromSameDayAreReabsorbed() {
-        LocalDate mon = LocalDate.of(2026, 12, 14);
-        LocalDate tue = LocalDate.of(2026, 12, 15);
-        LocalDate wed = LocalDate.of(2026, 12, 16);
-        LocalDate thu = LocalDate.of(2026, 12, 17);
-        LocalDate fri = LocalDate.of(2026, 12, 18);
-
-        // 2 slots per day; 4 topics in cycle -> Round 1 occupies Mon(0,1) and Tue(0,1); Round 2 occupies Wed(0,1) and Thu(0,1)
-        CyclicSchedule schedule = buildSchedule(
-                mon,
-                Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(
-                        new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(8, 0), LocalTime.of(9, 0), false),
-                        new ScheduleSlotWindow(UUID.randomUUID(), 1, LocalTime.of(19, 0), LocalTime.of(20, 0), false)
-                ),
-                List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2),
-                        new CycleSlot(UUID.randomUUID(), topicD.id(), 3)
-                ),
-                List.of()
-        );
-
-        ScheduledSession r1Mon0A = session(topicA.id(), mon, 0, 1, 0, SessionStatus.PENDENTE);
-        ScheduledSession r1Mon1B = session(topicB.id(), mon, 1, 1, 1, SessionStatus.PENDENTE);
-        ScheduledSession r1Tue0C = session(topicC.id(), tue, 0, 1, 2, SessionStatus.PENDENTE);
-        ScheduledSession r1Tue1D = session(topicD.id(), tue, 1, 1, 3, SessionStatus.PENDENTE);
-        ScheduledSession r2Wed0A = session(topicA.id(), wed, 0, 2, 0, SessionStatus.PENDENTE);
-        ScheduledSession r2Wed1B = session(topicB.id(), wed, 1, 2, 1, SessionStatus.PENDENTE);
-        ScheduledSession r2Thu0C = session(topicC.id(), thu, 0, 2, 2, SessionStatus.PENDENTE);
-        ScheduledSession r2Thu1D = session(topicD.id(), thu, 1, 2, 3, SessionStatus.PENDENTE);
-
-        List<StudyTopic> topics = List.of(topicA, topicB, topicC, topicD);
-        List<ScheduledSession> initial = List.of(
-                r1Mon0A, r1Mon1B, r1Tue0C, r1Tue1D,
-                r2Wed0A, r2Wed1B, r2Thu0C, r2Thu1D
-        );
-
-        // 1st miss: Mon slot 0 (A)
-        RescheduleOutcome firstOutcome = engine.applyMissedSessionStrategy(
-                schedule, topics, initial, r1Mon0A.id(), RescheduleStrategy.REABSORB_CIRCULAR, mon, FIXED_NOW
-        );
-
-        // Apply firstOutcome to build state before 2nd miss
-        List<ScheduledSession> stateAfterFirst = applyOutcomeInMemory(initial, firstOutcome);
-
-        // 2nd miss: Mon slot 1 (B)
-        RescheduleOutcome secondOutcome = engine.applyMissedSessionStrategy(
-                schedule, topics, stateAfterFirst, r1Mon1B.id(), RescheduleStrategy.REABSORB_CIRCULAR, mon, FIXED_NOW
-        );
-
-        List<ScheduledSession> finalState = applyOutcomeInMemory(stateAfterFirst, secondOutcome);
-
-        // Tue C & Tue D remain untouched at their original slots & IDs!
-        assertThat(finalState).contains(r1Tue0C, r1Tue1D);
-
-        // Reabsorbed sessions in Round 1 preserve strict FIFO order: A (order 1) at Wed slot 0, B (order 2) at Wed slot 1
-        List<ScheduledSession> reabsorbedSessions = finalState.stream()
-                .filter(ScheduledSession::isReabsorbed)
-                .toList();
-        assertThat(reabsorbedSessions)
-                .extracting(
-                        ScheduledSession::topicId,
-                        ScheduledSession::scheduledDate,
-                        ScheduledSession::slotIndex,
-                        ScheduledSession::cycleRound,
-                        ScheduledSession::reabsorbedOrder
-                )
-                .containsExactly(
-                        tuple(topicA.id(), wed, 0, 1, 1),
-                        tuple(topicB.id(), wed, 1, 1, 2)
-                );
-
-        // Round 2 cleanly starts on Thu(0,1) -> Fri(0,1): A, B, C, D
-        List<ScheduledSession> round2Sessions = finalState.stream()
-                .filter(s -> s.cycleRound() == 2)
-                .toList();
-        assertThat(round2Sessions)
-                .extracting(ScheduledSession::topicId, ScheduledSession::scheduledDate, ScheduledSession::slotIndex)
-                .containsExactly(
-                        tuple(topicA.id(), thu, 0),
-                        tuple(topicB.id(), thu, 1),
-                        tuple(topicC.id(), fri, 0),
-                        tuple(topicD.id(), fri, 1)
-                );
+        assertThat(outcome.closedSession().status()).isEqualTo(SessionStatus.NAO_CONCLUIDO);
+        assertThat(outcome.sessionsToRemove()).isEmpty();
+        assertThat(outcome.sessionsToCreateOrUpdate()).isEmpty();
+        assertThat(outcome.noSlotAvailable()).isTrue();
+        assertThat(outcome.unplacedCount()).isZero();
     }
 
     @Test
@@ -277,44 +232,46 @@ class ReabsorbCircularStrategyTest {
         LocalDate mon = LocalDate.of(2026, 12, 14);
         LocalDate tue = LocalDate.of(2026, 12, 15);
         LocalDate wed = LocalDate.of(2026, 12, 16);
-        LocalDate thu = LocalDate.of(2026, 12, 17);
 
-        CyclicSchedule schedule = buildSchedule(
+        CyclicSchedule schedule = new CyclicSchedule(
+                scheduleId,
+                planId,
+                "Turno Principal — 80/20",
+                ScheduleStatus.ATIVO,
                 mon,
-                Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
+                LocalDate.of(2026, 12, 20),
+                SAO_PAULO,
                 List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1)
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.TUESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicB.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.WEDNESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, dominatedTopic.id())
                 ),
-                List.of()
+                List.of(),
+                FIXED_NOW,
+                FIXED_NOW
         );
 
-        ScheduledSession r1MonA = session(topicA.id(), mon, 0, 1, 0, SessionStatus.PENDENTE);
-        ScheduledSession r1TueB = session(topicB.id(), tue, 0, 1, 1, SessionStatus.PENDENTE);
-        ScheduledSession r2WedA = session(topicA.id(), wed, 0, 2, 0, SessionStatus.PENDENTE);
-        ScheduledSession r2ThuB = session(topicB.id(), thu, 0, 2, 1, SessionStatus.PENDENTE);
-        List<ScheduledSession> initial = List.of(r1MonA, r1TueB, r2WedA, r2ThuB);
+        ScheduledSession sMon = session(topicA.id(), mon, 0, 1, 0, SessionStatus.PENDENTE);
+        ScheduledSession sTue = session(topicB.id(), tue, 0, 1, 1, SessionStatus.PENDENTE);
+        List<ScheduledSession> initial = List.of(sMon, sTue);
 
         RescheduleOutcome run1 = engine.applyMissedSessionStrategy(
-                schedule, List.of(topicA, topicB), initial, r1MonA.id(), RescheduleStrategy.REABSORB_CIRCULAR, mon, FIXED_NOW
+                schedule, List.of(topicA, topicB, dominatedTopic), initial, sMon.id(), RescheduleStrategy.REABSORB_CIRCULAR, mon, FIXED_NOW
         );
         RescheduleOutcome run2 = engine.applyMissedSessionStrategy(
-                schedule, List.of(topicA, topicB), initial, r1MonA.id(), RescheduleStrategy.REABSORB_CIRCULAR, mon, FIXED_NOW
+                schedule, List.of(topicA, topicB, dominatedTopic), initial, sMon.id(), RescheduleStrategy.REABSORB_CIRCULAR, mon, FIXED_NOW
         );
 
+        assertThat(run2.noSlotAvailable()).isEqualTo(run1.noSlotAvailable());
         assertThat(run2.sessionsToRemove()).isEqualTo(run1.sessionsToRemove());
-        assertThat(run2.sessionsToCreateOrUpdate()).hasSize(run1.sessionsToCreateOrUpdate().size());
-        for (int i = 0; i < run1.sessionsToCreateOrUpdate().size(); i++) {
-            ScheduledSession a = run1.sessionsToCreateOrUpdate().get(i);
-            ScheduledSession b = run2.sessionsToCreateOrUpdate().get(i);
-            assertThat(b.topicId()).isEqualTo(a.topicId());
-            assertThat(b.scheduledDate()).isEqualTo(a.scheduledDate());
-            assertThat(b.slotIndex()).isEqualTo(a.slotIndex());
-            assertThat(b.cycleRound()).isEqualTo(a.cycleRound());
-            assertThat(b.isReabsorbed()).isEqualTo(a.isReabsorbed());
-            assertThat(b.reabsorbedOrder()).isEqualTo(a.reabsorbedOrder());
-        }
+        assertThat(run2.sessionsToCreateOrUpdate()).hasSize(1);
+        ScheduledSession a = run1.sessionsToCreateOrUpdate().getFirst();
+        ScheduledSession b = run2.sessionsToCreateOrUpdate().getFirst();
+        assertThat(b.topicId()).isEqualTo(a.topicId());
+        assertThat(b.scheduledDate()).isEqualTo(a.scheduledDate());
+        assertThat(b.slotIndex()).isEqualTo(a.slotIndex());
+        assertThat(b.isReabsorbed()).isTrue();
+        assertThat(b.reabsorbedOrder()).isEqualTo(a.reabsorbedOrder());
     }
 
     private List<ScheduledSession> applyOutcomeInMemory(
@@ -346,31 +303,6 @@ class ReabsorbCircularStrategyTest {
                 100,
                 status,
                 false,
-                FIXED_NOW,
-                FIXED_NOW
-        );
-    }
-
-    private CyclicSchedule buildSchedule(
-            LocalDate startDate,
-            Set<DayOfWeek> days,
-            List<ScheduleSlotWindow> windows,
-            List<CycleSlot> slots,
-            List<ScheduleCalendarException> exceptions
-    ) {
-        return new CyclicSchedule(
-                scheduleId,
-                planId,
-                "Turno Principal — 80/20",
-                ScheduleStatus.ATIVO,
-                startDate,
-                SAO_PAULO,
-                CyclicSchedule.toBitmask(days),
-                windows.size(),
-                28,
-                slots,
-                windows,
-                exceptions,
                 FIXED_NOW,
                 FIXED_NOW
         );

@@ -11,9 +11,8 @@ import com.cursocron.domain.exception.HistoricalDataProtectedException;
 import com.cursocron.domain.exception.ResourceNotFoundException;
 import com.cursocron.domain.model.CalendarExceptionType;
 import com.cursocron.domain.model.CyclicSchedule;
-import com.cursocron.domain.model.CyclicSchedule.CycleSlot;
+import com.cursocron.domain.model.DaySlot;
 import com.cursocron.domain.model.ScheduleCalendarException;
-import com.cursocron.domain.model.ScheduleSlotWindow;
 import com.cursocron.domain.model.ScheduleStatus;
 import com.cursocron.domain.model.ScheduledSession;
 import com.cursocron.domain.model.StudyExecutionLog;
@@ -34,11 +33,13 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -47,66 +48,77 @@ import java.util.stream.Collectors;
 @Service
 public class CyclicScheduleManagementService {
 
-    private static final int DEFAULT_PROJECTION_HORIZON_DAYS = 28;
+    public static final String WARNING_END_DATE_IN_PAST = "END_DATE_IN_PAST";
+
     private static final long MAX_SESSION_QUERY_DAYS = 366;
     private static final int DEFAULT_RECENT_EXECUTIONS_LIMIT = 3;
 
-    public record SlotWindowInput(
-            int slotIndex,
+    public record DaySlotInput(
             LocalTime startTime,
             LocalTime endTime,
-            boolean crossesMidnight
+            boolean crossesMidnight,
+            UUID topicId
+    ) {}
+
+    public record WeekDaySlotsInput(
+            DayOfWeek dayOfWeek,
+            List<DaySlotInput> slots
     ) {}
 
     public record CalendarExceptionInput(
             LocalDate exceptionDate,
             CalendarExceptionType exceptionType,
-            String reason
+            String reason,
+            DayOfWeek sourceDayOfWeek
     ) {}
 
     public record CreateScheduleCommand(
             UUID planId,
             String name,
             LocalDate startDate,
+            LocalDate endDate,
             String timezone,
-            Set<DayOfWeek> availableDaysOfWeek,
-            int slotsPerDay,
-            List<SlotWindowInput> slotWindows,
-            List<UUID> cycleTopicIds,
-            List<CalendarExceptionInput> calendarExceptions,
-            Integer projectionHorizonDays
+            List<WeekDaySlotsInput> weekDays,
+            List<CalendarExceptionInput> calendarExceptions
     ) {}
 
     public record UpdateScheduleCommand(
             String name,
             LocalDate startDate,
+            LocalDate endDate,
             String timezone,
-            Set<DayOfWeek> availableDaysOfWeek,
-            int slotsPerDay,
-            List<SlotWindowInput> slotWindows,
-            List<UUID> cycleTopicIds,
+            List<WeekDaySlotsInput> weekDays,
             List<CalendarExceptionInput> calendarExceptions,
-            Integer projectionHorizonDays,
             LocalDate referenceDate
     ) {}
 
     public record ScheduleSummaryView(
             CyclicSchedule schedule,
             String planTitle,
-            int activeSlotsCount
+            int weeklySlotsCount,
+            List<String> warnings
     ) {}
 
-    public record CycleSlotDetailView(
-            int slotOrder,
+    public record DaySlotDetailView(
+            int position,
+            LocalTime startTime,
+            LocalTime endTime,
+            boolean crossesMidnight,
             StudyTopic topic,
             boolean eligibleForProjection
+    ) {}
+
+    public record WeekDaySlotsDetailView(
+            DayOfWeek dayOfWeek,
+            List<DaySlotDetailView> slots
     ) {}
 
     public record ScheduleDetailView(
             CyclicSchedule schedule,
             String planTitle,
-            int activeSlotsCount,
-            List<CycleSlotDetailView> cycleSlots
+            int weeklySlotsCount,
+            List<WeekDaySlotsDetailView> weekDays,
+            List<String> warnings
     ) {}
 
     public record ScheduledSessionView(
@@ -119,6 +131,21 @@ public class CyclicScheduleManagementService {
             boolean hasTimeConflict,
             List<UUID> conflictingSessionIds,
             List<StudyExecutionLog> recentExecutions
+    ) {}
+
+    private record SemanticSlot(
+            DayOfWeek dayOfWeek,
+            int position,
+            LocalTime startTime,
+            LocalTime endTime,
+            boolean crossesMidnight,
+            UUID topicId
+    ) {}
+
+    private record SemanticException(
+            LocalDate exceptionDate,
+            CalendarExceptionType exceptionType,
+            DayOfWeek sourceDayOfWeek
     ) {}
 
     private final StudyPlanRepositoryPort planRepository;
@@ -158,20 +185,13 @@ public class CyclicScheduleManagementService {
         }
 
         Map<UUID, StudyPlan> plansById = new HashMap<>();
-        Map<UUID, Map<UUID, StudyTopic>> topicsByPlan = new HashMap<>();
-
         List<ScheduleSummaryView> result = new ArrayList<>(schedules.size());
         for (CyclicSchedule schedule : schedules) {
             StudyPlan plan = plansById.computeIfAbsent(
                     schedule.planId(),
                     id -> planRepository.findById(id).orElse(null)
             );
-            Map<UUID, StudyTopic> topicMap = topicsByPlan.computeIfAbsent(
-                    schedule.planId(),
-                    id -> topicRepository.findByPlanId(id).stream()
-                            .collect(Collectors.toMap(StudyTopic::id, Function.identity()))
-            );
-            result.add(toSummaryView(schedule, plan != null ? plan.title() : "", topicMap));
+            result.add(toSummaryView(schedule, plan != null ? plan.title() : "", null));
         }
         return result;
     }
@@ -180,7 +200,7 @@ public class CyclicScheduleManagementService {
     public ScheduleDetailView getScheduleDetail(UUID scheduleId) {
         CyclicSchedule schedule = scheduleRepository.findById(scheduleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Cronograma cíclico não encontrado: " + scheduleId));
-        return buildDetailView(schedule);
+        return buildDetailView(schedule, null);
     }
 
     @Transactional
@@ -193,13 +213,8 @@ public class CyclicScheduleManagementService {
         Map<UUID, StudyTopic> topicMap = planTopics.stream()
                 .collect(Collectors.toMap(StudyTopic::id, Function.identity()));
 
-        List<CycleSlot> cycleSlots = buildCycleSlots(cmd.cycleTopicIds(), topicMap, plan.id(), true);
-        List<ScheduleSlotWindow> slotWindows = buildSlotWindows(cmd.slotWindows());
+        List<DaySlot> daySlots = buildDaySlots(cmd.weekDays(), topicMap, plan.id(), true);
         List<ScheduleCalendarException> exceptions = buildCalendarExceptions(cmd.calendarExceptions());
-        short availableDaysMask = CyclicSchedule.toBitmask(cmd.availableDaysOfWeek());
-        int horizonDays = cmd.projectionHorizonDays() != null
-                ? cmd.projectionHorizonDays()
-                : DEFAULT_PROJECTION_HORIZON_DAYS;
 
         OffsetDateTime now = OffsetDateTime.now(clock);
         CyclicSchedule schedule = new CyclicSchedule(
@@ -208,12 +223,9 @@ public class CyclicScheduleManagementService {
                 cmd.name(),
                 ScheduleStatus.ATIVO,
                 cmd.startDate(),
+                cmd.endDate(),
                 zoneId,
-                availableDaysMask,
-                cmd.slotsPerDay(),
-                horizonDays,
-                cycleSlots,
-                slotWindows,
+                daySlots,
                 exceptions,
                 now,
                 now
@@ -221,17 +233,18 @@ public class CyclicScheduleManagementService {
 
         CyclicSchedule saved = scheduleRepository.save(schedule);
 
-        LocalDate horizonEnd = saved.startDate().plusDays(saved.projectionHorizonDays());
         List<ScheduledSession> projected = scheduleEngine.projectFutureSessions(
                 saved,
                 planTopics,
                 List.of(),
                 saved.startDate(),
-                horizonEnd
+                saved.endDate()
         );
-        sessionRepository.saveAll(projected);
+        if (!projected.isEmpty()) {
+            sessionRepository.saveAll(projected);
+        }
 
-        return buildDetailView(saved, plan.title(), topicMap);
+        return buildDetailView(saved, plan.title(), topicMap, null);
     }
 
     @Transactional
@@ -248,13 +261,8 @@ public class CyclicScheduleManagementService {
                 .collect(Collectors.toMap(StudyTopic::id, Function.identity()));
 
         boolean requireEligible = existing.status() == ScheduleStatus.ATIVO;
-        List<CycleSlot> cycleSlots = buildCycleSlots(cmd.cycleTopicIds(), topicMap, existing.planId(), requireEligible);
-        List<ScheduleSlotWindow> slotWindows = buildSlotWindows(cmd.slotWindows());
+        List<DaySlot> daySlots = buildDaySlots(cmd.weekDays(), topicMap, existing.planId(), requireEligible);
         List<ScheduleCalendarException> exceptions = buildCalendarExceptions(cmd.calendarExceptions());
-        short availableDaysMask = CyclicSchedule.toBitmask(cmd.availableDaysOfWeek());
-        int horizonDays = cmd.projectionHorizonDays() != null
-                ? cmd.projectionHorizonDays()
-                : existing.projectionHorizonDays();
 
         OffsetDateTime now = OffsetDateTime.now(clock);
         CyclicSchedule updated = new CyclicSchedule(
@@ -263,12 +271,9 @@ public class CyclicScheduleManagementService {
                 cmd.name(),
                 existing.status(),
                 cmd.startDate(),
+                cmd.endDate(),
                 zoneId,
-                availableDaysMask,
-                cmd.slotsPerDay(),
-                horizonDays,
-                cycleSlots,
-                slotWindows,
+                daySlots,
                 exceptions,
                 existing.createdAt(),
                 now
@@ -278,10 +283,16 @@ public class CyclicScheduleManagementService {
 
         if (saved.status() == ScheduleStatus.ATIVO) {
             LocalDate anchorDate = resolveAnchorDate(saved, cmd.referenceDate());
-            reprojectFromAnchor(saved, planTopics, anchorDate);
+            if (isOnlyEndDateDiff(existing, saved)) {
+                applyEndDateOnlyDiff(existing, saved, planTopics, anchorDate);
+            } else {
+                reprojectFromAnchor(saved, planTopics, anchorDate);
+            }
+        } else {
+            sessionRepository.deletePendingByScheduleIdAfterDate(saved.id(), saved.endDate());
         }
 
-        return buildDetailView(saved, plan.title(), topicMap);
+        return buildDetailView(saved, plan.title(), topicMap, cmd.referenceDate());
     }
 
     @Transactional
@@ -297,6 +308,21 @@ public class CyclicScheduleManagementService {
         CyclicSchedule existing = scheduleRepository.findById(scheduleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Cronograma cíclico não encontrado: " + scheduleId));
 
+        List<StudyTopic> planTopics = topicRepository.findByPlanId(existing.planId());
+        if (newStatus == ScheduleStatus.ATIVO && existing.status() != ScheduleStatus.ATIVO) {
+            Map<UUID, StudyTopic> topicMap = planTopics.stream()
+                    .collect(Collectors.toMap(StudyTopic::id, Function.identity()));
+            boolean hasEligible = existing.daySlots().stream()
+                    .map(slot -> topicMap.get(slot.topicId()))
+                    .anyMatch(topic -> topic != null && topic.isEligibleForCycleProjection());
+            if (!hasEligible) {
+                throw new DomainValidationException(
+                        "weekDays",
+                        "O cronograma ativo precisa conter ao menos um slot com tópico elegível (não arquivado e não dominado)."
+                );
+            }
+        }
+
         OffsetDateTime now = OffsetDateTime.now(clock);
         CyclicSchedule updated = new CyclicSchedule(
                 existing.id(),
@@ -304,12 +330,9 @@ public class CyclicScheduleManagementService {
                 existing.name(),
                 newStatus,
                 existing.startDate(),
+                existing.endDate(),
                 existing.timezone(),
-                existing.availableDaysMask(),
-                existing.slotsPerDay(),
-                existing.projectionHorizonDays(),
-                existing.cycleSlots(),
-                existing.slotWindows(),
+                existing.daySlots(),
                 existing.calendarExceptions(),
                 existing.createdAt(),
                 now
@@ -319,17 +342,14 @@ public class CyclicScheduleManagementService {
         LocalDate anchorDate = resolveAnchorDate(saved, referenceDate);
 
         if (newStatus == ScheduleStatus.ARQUIVADO) {
-            // Remove only future PENDENTE sessions; preserve 100% of terminal/historical sessions
             sessionRepository.deletePendingByScheduleIdFromDate(saved.id(), anchorDate);
+            sessionRepository.deletePendingByScheduleIdAfterDate(saved.id(), saved.endDate());
         } else if (newStatus == ScheduleStatus.ATIVO && existing.status() != ScheduleStatus.ATIVO) {
-            List<StudyTopic> planTopics = topicRepository.findByPlanId(saved.planId());
             reprojectFromAnchor(saved, planTopics, anchorDate);
         }
 
         StudyPlan plan = planRepository.findById(saved.planId()).orElse(null);
-        Map<UUID, StudyTopic> topicMap = topicRepository.findByPlanId(saved.planId()).stream()
-                .collect(Collectors.toMap(StudyTopic::id, Function.identity()));
-        return toSummaryView(saved, plan != null ? plan.title() : "", topicMap);
+        return toSummaryView(saved, plan != null ? plan.title() : "", referenceDate);
     }
 
     @Transactional
@@ -347,7 +367,7 @@ public class CyclicScheduleManagementService {
         scheduleRepository.deleteById(scheduleId);
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public List<ScheduledSessionView> listSessions(
             LocalDate from,
             LocalDate to,
@@ -368,16 +388,11 @@ public class CyclicScheduleManagementService {
             );
         }
 
-        // 1. Lazy projection extension for matching ATIVO schedules
-        extendActiveSchedulesUpTo(to, planId, scheduleId);
-
-        // 2. Fetch sessions in range
         List<ScheduledSession> rawSessions = sessionRepository.findByDateRange(from, to, planId, scheduleId);
         if (rawSessions.isEmpty()) {
             return List.of();
         }
 
-        // 3. Load schedules referenced by rawSessions (and active schedules for conflict detection)
         Map<UUID, CyclicSchedule> schedulesById = new HashMap<>();
         for (CyclicSchedule s : scheduleRepository.findAll(null, null)) {
             schedulesById.put(s.id(), s);
@@ -392,6 +407,9 @@ public class CyclicScheduleManagementService {
                     if (session.isTerminal()) {
                         return true;
                     }
+                    if (session.scheduledDate().isAfter(schedule.endDate())) {
+                        return false;
+                    }
                     if (schedule.status() == ScheduleStatus.ATIVO) {
                         return true;
                     }
@@ -403,7 +421,6 @@ public class CyclicScheduleManagementService {
             return List.of();
         }
 
-        // 4. Detect time conflicts across ALL active schedules (plus visible paused if requested)
         OffsetDateTime minStart = visibleSessions.stream()
                 .map(ScheduledSession::plannedStartAt)
                 .min(Comparator.naturalOrder())
@@ -463,6 +480,13 @@ public class CyclicScheduleManagementService {
                 .orElseThrow(() -> new ResourceNotFoundException("Cronograma cíclico não encontrado: " + existing.scheduleId()));
 
         LocalDate newScheduledDate = plannedStartAt.atZoneSameInstant(schedule.timezone()).toLocalDate();
+        if (newScheduledDate.isAfter(schedule.endDate())) {
+            throw new DomainValidationException(
+                    "plannedStartAt",
+                    "Não é permitido mover uma sessão pendente para depois da data fim do cronograma (" + schedule.endDate() + ")."
+            );
+        }
+
         ScheduledSession updated = existing.withPeriod(
                 newScheduledDate,
                 plannedStartAt,
@@ -493,7 +517,7 @@ public class CyclicScheduleManagementService {
     }
 
     /**
-     * Hook invoked when a topic transitions to/from DOMINADO or archived changes (FR-008, FR-009).
+     * Hook invoked when a topic transitions to/from DOMINADO or archived changes.
      * Re-projects only future PENDENTE sessions of ATIVO schedules that reference this topic.
      */
     @Transactional
@@ -505,7 +529,7 @@ public class CyclicScheduleManagementService {
 
         List<StudyTopic> planTopics = topicRepository.findByPlanId(planId);
         for (CyclicSchedule schedule : activeSchedules) {
-            boolean referencesTopic = schedule.cycleSlots().stream()
+            boolean referencesTopic = schedule.daySlots().stream()
                     .anyMatch(slot -> slot.topicId().equals(topicId));
             if (!referencesTopic) {
                 continue;
@@ -515,61 +539,72 @@ public class CyclicScheduleManagementService {
         }
     }
 
-    void extendActiveSchedulesUpTo(LocalDate requestedTo, UUID planId, UUID scheduleId) {
-        List<CyclicSchedule> targetSchedules;
-        if (scheduleId != null) {
-            targetSchedules = scheduleRepository.findById(scheduleId)
-                    .filter(s -> s.status() == ScheduleStatus.ATIVO)
-                    .filter(s -> planId == null || s.planId().equals(planId))
-                    .map(List::of)
-                    .orElse(List.of());
-        } else if (planId != null) {
-            targetSchedules = scheduleRepository.findActiveByPlanId(planId);
-        } else {
-            targetSchedules = scheduleRepository.findAllActive();
-        }
-
-        if (targetSchedules.isEmpty()) {
+    private void applyEndDateOnlyDiff(
+            CyclicSchedule previous,
+            CyclicSchedule current,
+            List<StudyTopic> planTopics,
+            LocalDate anchorDate
+    ) {
+        if (current.endDate().isBefore(previous.endDate())) {
+            // Shortened endDate: delete ONLY PENDENTE sessions strictly after new endDate
+            sessionRepository.deletePendingByScheduleIdAfterDate(current.id(), current.endDate());
             return;
         }
-
-        Map<UUID, List<StudyTopic>> topicsByPlan = new HashMap<>();
-
-        for (CyclicSchedule schedule : targetSchedules) {
-            if (requestedTo.isBefore(schedule.startDate())) {
-                continue;
+        if (current.endDate().isAfter(previous.endDate())) {
+            // Extended endDate: project ONLY (oldEndDate, newEndDate] (clamped by anchorDate)
+            LocalDate extendStart = previous.endDate().plusDays(1);
+            if (extendStart.isBefore(anchorDate)) {
+                extendStart = anchorDate;
             }
-            Optional<LocalDate> maxScheduledDate = sessionRepository.findMaxScheduledDateByScheduleId(schedule.id());
-            if (maxScheduledDate.isPresent() && !requestedTo.isAfter(maxScheduledDate.get())) {
-                continue;
+            if (!extendStart.isAfter(current.endDate())) {
+                List<ScheduledSession> existingSessions = sessionRepository.findByScheduleId(current.id());
+                List<ScheduledSession> newlyProjected = scheduleEngine.projectFutureSessions(
+                        current,
+                        planTopics,
+                        existingSessions,
+                        extendStart,
+                        current.endDate()
+                );
+                if (!newlyProjected.isEmpty()) {
+                    sessionRepository.saveAll(newlyProjected);
+                }
             }
-
-            LocalDate extendFrom = maxScheduledDate
-                    .map(d -> d.plusDays(1))
-                    .orElse(schedule.startDate());
-            if (extendFrom.isBefore(schedule.startDate())) {
-                extendFrom = schedule.startDate();
-            }
-
-            LocalDate defaultHorizonEnd = extendFrom.plusDays(schedule.projectionHorizonDays());
-            LocalDate extendTo = requestedTo.isAfter(defaultHorizonEnd) ? requestedTo : defaultHorizonEnd;
-
-            List<StudyTopic> planTopics = topicsByPlan.computeIfAbsent(
-                    schedule.planId(),
-                    topicRepository::findByPlanId
-            );
-            List<ScheduledSession> existingSessions = sessionRepository.findByScheduleId(schedule.id());
-            List<ScheduledSession> newSessions = scheduleEngine.projectFutureSessions(
-                    schedule,
-                    planTopics,
-                    existingSessions,
-                    extendFrom,
-                    extendTo
-            );
-            if (!newSessions.isEmpty()) {
-                sessionRepository.saveAll(newSessions);
-            }
+            return;
         }
+        // Same endDate (e.g., only schedule name changed): ensure no stale PENDENTE > endDate
+        sessionRepository.deletePendingByScheduleIdAfterDate(current.id(), current.endDate());
+    }
+
+    private boolean isOnlyEndDateDiff(CyclicSchedule previous, CyclicSchedule current) {
+        if (!Objects.equals(previous.startDate(), current.startDate())) {
+            return false;
+        }
+        if (!Objects.equals(previous.timezone(), current.timezone())) {
+            return false;
+        }
+        List<SemanticSlot> prevSlots = previous.daySlots().stream()
+                .map(s -> new SemanticSlot(
+                        s.dayOfWeek(), s.position(), s.startTime(), s.endTime(), s.crossesMidnight(), s.topicId()
+                ))
+                .toList();
+        List<SemanticSlot> currSlots = current.daySlots().stream()
+                .map(s -> new SemanticSlot(
+                        s.dayOfWeek(), s.position(), s.startTime(), s.endTime(), s.crossesMidnight(), s.topicId()
+                ))
+                .toList();
+        if (!prevSlots.equals(currSlots)) {
+            return false;
+        }
+
+        List<SemanticException> prevEx = previous.calendarExceptions().stream()
+                .sorted(Comparator.comparing(ScheduleCalendarException::exceptionDate))
+                .map(e -> new SemanticException(e.exceptionDate(), e.exceptionType(), e.sourceDayOfWeek()))
+                .toList();
+        List<SemanticException> currEx = current.calendarExceptions().stream()
+                .sorted(Comparator.comparing(ScheduleCalendarException::exceptionDate))
+                .map(e -> new SemanticException(e.exceptionDate(), e.exceptionType(), e.sourceDayOfWeek()))
+                .toList();
+        return prevEx.equals(currEx);
     }
 
     private void reprojectFromAnchor(
@@ -577,32 +612,43 @@ public class CyclicScheduleManagementService {
             List<StudyTopic> planTopics,
             LocalDate anchorDate
     ) {
-        Optional<LocalDate> previousMaxDate = sessionRepository.findMaxScheduledDateByScheduleId(schedule.id());
-        LocalDate defaultHorizonEnd = anchorDate.plusDays(schedule.projectionHorizonDays());
-        LocalDate horizonEnd = previousMaxDate
-                .filter(d -> d.isAfter(defaultHorizonEnd))
-                .orElse(defaultHorizonEnd);
-
         sessionRepository.deletePendingByScheduleIdFromDate(schedule.id(), anchorDate);
-        List<ScheduledSession> remainingSessions = sessionRepository.findByScheduleId(schedule.id());
+        sessionRepository.deletePendingByScheduleIdAfterDate(schedule.id(), schedule.endDate());
 
+        if (anchorDate.isAfter(schedule.endDate())) {
+            return;
+        }
+
+        List<ScheduledSession> remainingSessions = sessionRepository.findByScheduleId(schedule.id());
         List<ScheduledSession> newlyProjected = scheduleEngine.projectFutureSessions(
                 schedule,
                 planTopics,
                 remainingSessions,
                 anchorDate,
-                horizonEnd
+                schedule.endDate()
         );
         if (!newlyProjected.isEmpty()) {
             sessionRepository.saveAll(newlyProjected);
         }
     }
 
-    private LocalDate resolveAnchorDate(CyclicSchedule schedule, LocalDate referenceDate) {
-        LocalDate candidate = referenceDate != null
+    private LocalDate resolveEffectiveReferenceDate(CyclicSchedule schedule, LocalDate referenceDate) {
+        return referenceDate != null
                 ? referenceDate
                 : LocalDate.now(clock.withZone(schedule.timezone()));
+    }
+
+    private LocalDate resolveAnchorDate(CyclicSchedule schedule, LocalDate referenceDate) {
+        LocalDate candidate = resolveEffectiveReferenceDate(schedule, referenceDate);
         return candidate.isBefore(schedule.startDate()) ? schedule.startDate() : candidate;
+    }
+
+    private List<String> computeWarnings(CyclicSchedule schedule, LocalDate referenceDate) {
+        LocalDate effectiveRef = resolveEffectiveReferenceDate(schedule, referenceDate);
+        if (schedule.endDate().isBefore(effectiveRef)) {
+            return List.of(WARNING_END_DATE_IN_PAST);
+        }
+        return List.of();
     }
 
     private ZoneId parseZoneId(String timezone) {
@@ -616,60 +662,133 @@ public class CyclicScheduleManagementService {
         }
     }
 
-    private List<CycleSlot> buildCycleSlots(
-            List<UUID> cycleTopicIds,
+    private List<DaySlot> buildDaySlots(
+            List<WeekDaySlotsInput> weekDays,
             Map<UUID, StudyTopic> topicMap,
             UUID planId,
             boolean requireAtLeastOneEligible
     ) {
-        if (cycleTopicIds == null || cycleTopicIds.isEmpty()) {
-            throw new DomainValidationException(
-                    "cycleTopicIds",
-                    "Informe ao menos um tópico para compor o ciclo."
-            );
-        }
-
-        List<CycleSlot> slots = new ArrayList<>(cycleTopicIds.size());
-        int eligibleCount = 0;
-        for (int i = 0; i < cycleTopicIds.size(); i++) {
-            UUID topicId = cycleTopicIds.get(i);
-            StudyTopic topic = topicMap.get(topicId);
-            if (topic == null) {
+        if (weekDays == null || weekDays.isEmpty()) {
+            if (requireAtLeastOneEligible) {
                 throw new DomainValidationException(
-                        "cycleTopicIds",
-                        "Tópico " + topicId + " não pertence ao plano " + planId + "."
+                        "weekDays",
+                        "Configure ao menos um dia da semana com ao menos um slot."
                 );
             }
-            if (topic.isEligibleForCycleProjection()) {
-                eligibleCount++;
+            return List.of();
+        }
+
+        Set<DayOfWeek> seenDays = EnumSet.noneOf(DayOfWeek.class);
+        List<DaySlot> allSlots = new ArrayList<>();
+        int eligibleCount = 0;
+
+        for (int d = 0; d < weekDays.size(); d++) {
+            WeekDaySlotsInput dayInput = weekDays.get(d);
+            if (dayInput == null || dayInput.dayOfWeek() == null) {
+                throw new DomainValidationException(
+                        "weekDays[" + d + "].dayOfWeek",
+                        "Dia da semana (dayOfWeek) é obrigatório."
+                );
             }
-            slots.add(new CycleSlot(UUID.randomUUID(), topicId, i));
-        }
+            if (!seenDays.add(dayInput.dayOfWeek())) {
+                throw new DomainValidationException(
+                        "weekDays",
+                        "O dia da semana " + dayInput.dayOfWeek() + " não pode aparecer mais de uma vez em weekDays."
+                );
+            }
 
-        if (requireAtLeastOneEligible && eligibleCount == 0) {
-            throw new DomainValidationException(
-                    "cycleTopicIds",
-                    "O cronograma ativo precisa conter ao menos um tópico elegível (não arquivado e não dominado)."
-            );
-        }
+            List<DaySlotInput> rawSlots = dayInput.slots() == null ? List.of() : dayInput.slots();
+            if (rawSlots.size() > CyclicSchedule.MAX_SLOTS_PER_DAY) {
+                throw new DomainValidationException(
+                        "weekDays[" + d + "].slots",
+                        "Cada dia da semana pode ter no máximo " + CyclicSchedule.MAX_SLOTS_PER_DAY + " slots."
+                );
+            }
 
-        return slots;
-    }
+            List<DaySlot> dayBuilt = new ArrayList<>(rawSlots.size());
+            for (int i = 0; i < rawSlots.size(); i++) {
+                DaySlotInput slotIn = rawSlots.get(i);
+                if (slotIn == null) {
+                    throw new DomainValidationException(
+                            "weekDays[" + d + "].slots[" + i + "]",
+                            "Slot não pode ser nulo."
+                    );
+                }
+                if (slotIn.startTime() == null) {
+                    throw new DomainValidationException(
+                            "weekDays[" + d + "].slots[" + i + "].startTime",
+                            "Hora de início é obrigatória."
+                    );
+                }
+                if (slotIn.endTime() == null) {
+                    throw new DomainValidationException(
+                            "weekDays[" + d + "].slots[" + i + "].endTime",
+                            "Hora de fim é obrigatória."
+                    );
+                }
+                if (!slotIn.crossesMidnight() && !slotIn.endTime().isAfter(slotIn.startTime())) {
+                    throw new DomainValidationException(
+                            "weekDays[" + d + "].slots[" + i + "].endTime",
+                            "Hora de fim deve ser posterior à hora de início quando não cruza meia-noite."
+                    );
+                }
+                if (slotIn.crossesMidnight() && slotIn.endTime().equals(slotIn.startTime())) {
+                    throw new DomainValidationException(
+                            "weekDays[" + d + "].slots[" + i + "].endTime",
+                            "Hora de fim não pode ser igual à hora de início."
+                    );
+                }
 
-    private List<ScheduleSlotWindow> buildSlotWindows(List<SlotWindowInput> inputs) {
-        if (inputs == null || inputs.isEmpty()) {
-            throw new DomainValidationException("slotWindows", "Informe ao menos uma janela de horário.");
-        }
-        return inputs.stream()
-                .map(in -> new ScheduleSlotWindow(
+                StudyTopic topic = topicMap.get(slotIn.topicId());
+                if (topic == null) {
+                    throw new DomainValidationException(
+                            "weekDays[" + d + "].slots[" + i + "].topicId",
+                            "Tópico " + slotIn.topicId() + " não pertence ao plano " + planId + "."
+                    );
+                }
+                if (topic.isEligibleForCycleProjection()) {
+                    eligibleCount++;
+                }
+
+                DaySlot built = new DaySlot(
                         UUID.randomUUID(),
-                        in.slotIndex(),
-                        in.startTime(),
-                        in.endTime(),
-                        in.crossesMidnight()
-                ))
-                .sorted(Comparator.comparingInt(ScheduleSlotWindow::slotIndex))
-                .toList();
+                        dayInput.dayOfWeek(),
+                        i,
+                        slotIn.startTime(),
+                        slotIn.endTime(),
+                        slotIn.crossesMidnight(),
+                        slotIn.topicId()
+                );
+
+                for (DaySlot previous : dayBuilt) {
+                    if (previous.overlapsSameDay(built)) {
+                        throw new DomainValidationException(
+                                "weekDays[" + d + "].slots[" + i + "]",
+                                "O slot " + (i + 1) + " sobrepõe o horário do slot " + (previous.position() + 1) + "."
+                        );
+                    }
+                }
+                dayBuilt.add(built);
+            }
+            allSlots.addAll(dayBuilt);
+        }
+
+        if (requireAtLeastOneEligible) {
+            if (allSlots.isEmpty()) {
+                throw new DomainValidationException(
+                        "weekDays",
+                        "Ao menos um dia da semana precisa ter ao menos um slot configurado."
+                );
+            }
+            if (eligibleCount == 0) {
+                throw new DomainValidationException(
+                        "weekDays",
+                        "O cronograma ativo precisa conter ao menos um slot com tópico elegível (não arquivado e não dominado)."
+                );
+            }
+        }
+
+        return allSlots;
     }
 
     private List<ScheduleCalendarException> buildCalendarExceptions(List<CalendarExceptionInput> inputs) {
@@ -681,7 +800,8 @@ public class CyclicScheduleManagementService {
                         UUID.randomUUID(),
                         in.exceptionDate(),
                         in.exceptionType(),
-                        in.reason()
+                        in.reason(),
+                        in.sourceDayOfWeek()
                 ))
                 .sorted(Comparator.comparing(ScheduleCalendarException::exceptionDate))
                 .toList();
@@ -690,50 +810,62 @@ public class CyclicScheduleManagementService {
     private ScheduleSummaryView toSummaryView(
             CyclicSchedule schedule,
             String planTitle,
-            Map<UUID, StudyTopic> topicMap
+            LocalDate referenceDate
     ) {
-        int activeSlotsCount = (int) schedule.cycleSlots().stream()
-                .filter(slot -> {
-                    StudyTopic topic = topicMap.get(slot.topicId());
-                    return topic != null && topic.isEligibleForCycleProjection();
-                })
-                .count();
-        return new ScheduleSummaryView(schedule, planTitle, activeSlotsCount);
+        return new ScheduleSummaryView(
+                schedule,
+                planTitle,
+                schedule.daySlots().size(),
+                computeWarnings(schedule, referenceDate)
+        );
     }
 
-    private ScheduleDetailView buildDetailView(CyclicSchedule schedule) {
+    private ScheduleDetailView buildDetailView(CyclicSchedule schedule, LocalDate referenceDate) {
         StudyPlan plan = planRepository.findById(schedule.planId()).orElse(null);
         Map<UUID, StudyTopic> topicMap = topicRepository.findByPlanId(schedule.planId()).stream()
                 .collect(Collectors.toMap(StudyTopic::id, Function.identity()));
-        return buildDetailView(schedule, plan != null ? plan.title() : "", topicMap);
+        return buildDetailView(schedule, plan != null ? plan.title() : "", topicMap, referenceDate);
     }
 
     private ScheduleDetailView buildDetailView(
             CyclicSchedule schedule,
             String planTitle,
-            Map<UUID, StudyTopic> topicMap
+            Map<UUID, StudyTopic> topicMap,
+            LocalDate referenceDate
     ) {
-        List<CycleSlotDetailView> slotDetails = schedule.cycleSlots().stream()
-                .sorted(Comparator.comparingInt(CycleSlot::slotOrder))
-                .map(slot -> {
-                    StudyTopic topic = topicMap.get(slot.topicId());
-                    if (topic == null) {
-                        return null;
-                    }
-                    return new CycleSlotDetailView(
-                            slot.slotOrder(),
+        Map<DayOfWeek, List<DaySlotDetailView>> grouped = new EnumMap<>(DayOfWeek.class);
+        for (DaySlot slot : schedule.daySlots()) {
+            StudyTopic topic = topicMap.get(slot.topicId());
+            if (topic == null) {
+                continue;
+            }
+            grouped.computeIfAbsent(slot.dayOfWeek(), ignored -> new ArrayList<>())
+                    .add(new DaySlotDetailView(
+                            slot.position(),
+                            slot.startTime(),
+                            slot.endTime(),
+                            slot.crossesMidnight(),
                             topic,
                             topic.isEligibleForCycleProjection()
-                    );
-                })
-                .filter(item -> item != null)
-                .toList();
+                    ));
+        }
 
-        int activeSlotsCount = (int) slotDetails.stream()
-                .filter(CycleSlotDetailView::eligibleForProjection)
-                .count();
+        List<WeekDaySlotsDetailView> weekDays = new ArrayList<>();
+        for (DayOfWeek day : DayOfWeek.values()) {
+            List<DaySlotDetailView> dayList = grouped.get(day);
+            if (dayList != null && !dayList.isEmpty()) {
+                dayList.sort(Comparator.comparingInt(DaySlotDetailView::position));
+                weekDays.add(new WeekDaySlotsDetailView(day, List.copyOf(dayList)));
+            }
+        }
 
-        return new ScheduleDetailView(schedule, planTitle, activeSlotsCount, slotDetails);
+        return new ScheduleDetailView(
+                schedule,
+                planTitle,
+                schedule.daySlots().size(),
+                List.copyOf(weekDays),
+                computeWarnings(schedule, referenceDate)
+        );
     }
 
     List<ScheduledSessionView> enrichSessionsWithConflicts(List<ScheduledSession> sessions) {
@@ -798,35 +930,31 @@ public class CyclicScheduleManagementService {
 
         List<ScheduledSessionView> views = new ArrayList<>(sessions.size());
         for (ScheduledSession session : sessions) {
-            CyclicSchedule schedule = schedulesById.get(session.scheduleId());
             StudyTopic topic = topicsById.get(session.topicId());
-            if (schedule == null || topic == null) {
+            if (topic == null) {
                 continue;
             }
-            TopicQuestionAggregate aggregate = aggregatesByTopicId.getOrDefault(
+            CyclicSchedule schedule = schedulesById.get(session.scheduleId());
+            String scheduleName = schedule != null ? schedule.name() : "";
+            TopicQuestionAggregate agg = aggregatesByTopicId.getOrDefault(
                     topic.id(),
                     TopicQuestionAggregate.empty(topic.id())
             );
-            int done = aggregate.questionsDone();
-            int correct = aggregate.questionsCorrect();
-            BigDecimal accuracy = planKpiQueryService.calculateTopicAccuracy(done, correct);
+            List<UUID> conflicting = conflictsBySessionId.getOrDefault(session.id(), List.of());
+            List<StudyExecutionLog> recent = recentExecutionsByTopicId.getOrDefault(topic.id(), List.of());
 
-            List<UUID> conflictingIds = conflictsBySessionId.getOrDefault(session.id(), List.of());
-            List<StudyExecutionLog> recentExecutions =
-                    recentExecutionsByTopicId.getOrDefault(topic.id(), List.of());
             views.add(new ScheduledSessionView(
                     session,
-                    schedule.name(),
+                    scheduleName,
                     topic,
-                    done,
-                    correct,
-                    accuracy,
-                    !conflictingIds.isEmpty(),
-                    conflictingIds,
-                    recentExecutions
+                    agg.questionsDone(),
+                    agg.questionsCorrect(),
+                    planKpiQueryService.calculateTopicAccuracy(agg.questionsDone(), agg.questionsCorrect()),
+                    !conflicting.isEmpty(),
+                    conflicting,
+                    recent
             ));
         }
         return views;
     }
 }
-

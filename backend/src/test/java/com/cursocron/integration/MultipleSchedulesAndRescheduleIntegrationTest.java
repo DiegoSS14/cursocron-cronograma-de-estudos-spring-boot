@@ -35,8 +35,8 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
     private ObjectMapper objectMapper;
 
     @Test
-    @DisplayName("US2: Deve gerir múltiplos cronogramas simultâneos, virada de meia-noite, extensão lazy, edição de período com conflito, proteção 409 e impacto automático de DOMINADO")
-    void shouldManageMultipleCyclicSchedulesPeriodConflictsHorizonExtensionAndDominatedReprojection() throws Exception {
+    @DisplayName("US2: Deve gerir múltiplos cronogramas simultâneos, virada de meia-noite, limite rígido em endDate, edição de período com conflito, proteção 409 e impacto automático de DOMINADO")
+    void shouldManageMultipleCyclicSchedulesPeriodConflictsEndDateLimitAndDominatedReprojection() throws Exception {
         // 1. Create a plan with 3 PRINCIPAL topics and 1 BAIXO_RISCO topic
         String createPlanPayload = """
                 {
@@ -102,25 +102,27 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
         }
         LocalDate blockedWednesday = baseMonday.plusDays(2);
 
-        // 2. Create Schedule 1 ("Turno Manhã") with projectionHorizonDays = 14 and BLOCKED Wednesday
+        // 2. Create Schedule 1 ("Turno Manhã") with endDate = baseMonday + 13 days and BLOCKED Wednesday
+        LocalDate endDate = baseMonday.plusDays(13);
         String morningSchedulePayload = """
                 {
                   "planId": "%s",
                   "name": "Turno Manhã — Núcleo 80/20",
                   "startDate": "%s",
+                  "endDate": "%s",
                   "timezone": "America/Sao_Paulo",
-                  "availableDaysOfWeek": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"],
-                  "slotsPerDay": 1,
-                  "slotWindows": [
-                    { "slotIndex": 0, "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false }
+                  "weekDays": [
+                    { "dayOfWeek": "MONDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "TUESDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "WEDNESDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "THURSDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%4$s" }] },
+                    { "dayOfWeek": "FRIDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%5$s" }] }
                   ],
-                  "cycleTopicIds": ["%s", "%s", "%s"],
                   "calendarExceptions": [
                     { "exceptionDate": "%s", "exceptionType": "BLOCKED", "reason": "Consulta médica" }
-                  ],
-                  "projectionHorizonDays": 14
+                  ]
                 }
-                """.formatted(planId, baseMonday, topicAId, topicBId, topicCId, blockedWednesday);
+                """.formatted(planId, baseMonday, endDate, topicAId, topicBId, topicCId, blockedWednesday);
 
         MvcResult morningRes = mockMvc.perform(post("/api/v1/schedules")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -128,8 +130,9 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.name", is("Turno Manhã — Núcleo 80/20")))
                 .andExpect(jsonPath("$.status", is("ATIVO")))
-                .andExpect(jsonPath("$.activeSlotsCount", is(3)))
-                .andExpect(jsonPath("$.cycleSlots", hasSize(3)))
+                .andExpect(jsonPath("$.endDate", is(endDate.toString())))
+                .andExpect(jsonPath("$.weeklySlotsCount", is(5)))
+                .andExpect(jsonPath("$.weekDays", hasSize(5)))
                 .andExpect(jsonPath("$.calendarExceptions", hasSize(1)))
                 .andReturn();
 
@@ -142,22 +145,21 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
                   "planId": "%s",
                   "name": "Turno Noite — Revisão Cruzando Meia-Noite",
                   "startDate": "%s",
+                  "endDate": "%s",
                   "timezone": "America/Sao_Paulo",
-                  "availableDaysOfWeek": ["MONDAY", "WEDNESDAY", "FRIDAY"],
-                  "slotsPerDay": 1,
-                  "slotWindows": [
-                    { "slotIndex": 0, "startTime": "23:00", "endTime": "00:30", "crossesMidnight": true }
-                  ],
-                  "cycleTopicIds": ["%s", "%s"],
-                  "projectionHorizonDays": 14
+                  "weekDays": [
+                    { "dayOfWeek": "MONDAY", "slots": [{ "startTime": "23:00", "endTime": "00:30", "crossesMidnight": true, "topicId": "%s" }] },
+                    { "dayOfWeek": "WEDNESDAY", "slots": [{ "startTime": "23:00", "endTime": "00:30", "crossesMidnight": true, "topicId": "%s" }] },
+                    { "dayOfWeek": "FRIDAY", "slots": [{ "startTime": "23:00", "endTime": "00:30", "crossesMidnight": true, "topicId": "%4$s" }] }
+                  ]
                 }
-                """.formatted(planId, baseMonday, topicBId, topicCId);
+                """.formatted(planId, baseMonday, endDate, topicBId, topicCId);
 
         MvcResult nightRes = mockMvc.perform(post("/api/v1/schedules")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(nightSchedulePayload))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.slotWindows[0].crossesMidnight", is(true)))
+                .andExpect(jsonPath("$.weekDays[0].slots[0].crossesMidnight", is(true)))
                 .andReturn();
 
         String nightScheduleId = objectMapper.readTree(nightRes.getResponse().getContentAsString())
@@ -199,7 +201,7 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
         assertThat(nightStart.atZoneSameInstant(saoPaulo).toLocalDate()).isEqualTo(baseMonday);
         assertThat(nightEnd.atZoneSameInstant(saoPaulo).toLocalDate()).isEqualTo(baseMonday.plusDays(1));
 
-        // 6. Lazy horizon extension: query day +35 (beyond initial 14-day horizon) -> automatically projects!
+        // 6. Hard endDate boundary: query day +28..+35 (beyond endDate) -> MUST NOT lazy-extend (0 sessions)
         LocalDate farFrom = baseMonday.plusDays(28);
         LocalDate farTo = baseMonday.plusDays(35);
         mockMvc.perform(get("/api/v1/sessions")
@@ -207,7 +209,7 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
                         .param("to", farTo.toString())
                         .param("scheduleId", morningScheduleId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()", greaterThanOrEqualTo(4)));
+                .andExpect(jsonPath("$", hasSize(0)));
 
         // 7. PATCH /sessions/{id}/period: invalid end <= start returns 400 ProblemDetail
         String morningMonSessionId = morningFirstWeek.getFirst().get("id").asText();
@@ -259,30 +261,31 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
         assertThat(conflictDaySessions.get(0).get("hasTimeConflict").asBoolean()).isTrue();
         assertThat(conflictDaySessions.get(1).get("hasTimeConflict").asBoolean()).isTrue();
 
-        // 9. PUT /schedules/{id}: reorder morning cycle [C, B, A] and verify ONLY morning future PENDENTE changes (night untouched)
+        // 9. PUT /schedules/{id}: reorder morning weekday topics and verify ONLY morning future PENDENTE changes (night untouched)
         String updateMorningPayload = """
                 {
                   "name": "Turno Manhã — Reordenado",
                   "startDate": "%s",
+                  "endDate": "%s",
                   "timezone": "America/Sao_Paulo",
-                  "availableDaysOfWeek": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"],
-                  "slotsPerDay": 1,
-                  "slotWindows": [
-                    { "slotIndex": 0, "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false }
+                  "weekDays": [
+                    { "dayOfWeek": "MONDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "TUESDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "WEDNESDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "THURSDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%4$s" }] },
+                    { "dayOfWeek": "FRIDAY", "slots": [{ "startTime": "07:00", "endTime": "08:30", "crossesMidnight": false, "topicId": "%5$s" }] }
                   ],
-                  "cycleTopicIds": ["%s", "%s", "%s"],
                   "calendarExceptions": [],
-                  "projectionHorizonDays": 14,
-                  "referenceDate": "%s"
+                  "referenceDate": "%1$s"
                 }
-                """.formatted(baseMonday, topicCId, topicBId, topicAId, baseMonday);
+                """.formatted(baseMonday, endDate, topicCId, topicBId, topicAId);
 
         mockMvc.perform(put("/api/v1/schedules/{scheduleId}", morningScheduleId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(updateMorningPayload))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name", is("Turno Manhã — Reordenado")))
-                .andExpect(jsonPath("$.cycleSlots[0].topicId", is(topicCId)));
+                .andExpect(jsonPath("$.weekDays[0].slots[0].topic.id", is(topicCId)));
 
         mockMvc.perform(get("/api/v1/sessions")
                         .param("from", baseMonday.toString())
@@ -332,11 +335,11 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
             assertThat(s.get("topicId").asText()).isNotEqualTo(topicCId);
         }
 
-        // Verify GET /schedules/{id} reflects eligibleForProjection=false and activeSlotsCount=2
+        // Verify GET /schedules/{id} reflects eligibleForProjection=false on Monday's topicC slot
         mockMvc.perform(get("/api/v1/schedules/{scheduleId}", morningScheduleId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.activeSlotsCount", is(2)))
-                .andExpect(jsonPath("$.cycleSlots[0].eligibleForProjection", is(false)));
+                .andExpect(jsonPath("$.weeklySlotsCount", is(5)))
+                .andExpect(jsonPath("$.weekDays[0].slots[0].topic.eligibleForProjection", is(false)));
 
         // 11. PATCH /schedules/{id}/status -> PAUSADO hides pending sessions by default, visible when includePausedSchedules=true
         mockMvc.perform(patch("/api/v1/schedules/{scheduleId}/status", nightScheduleId)
@@ -507,8 +510,8 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
         LocalDate thu = baseMonday.plusDays(3);
         LocalDate fri = baseMonday.plusDays(4);
         LocalDate nextMon = baseMonday.plusDays(7);
-        LocalDate nextTue = baseMonday.plusDays(8);
-        LocalDate nextWed = baseMonday.plusDays(9);
+        LocalDate satExtra = baseMonday.plusDays(5);
+        LocalDate endDate = baseMonday.plusDays(13);
 
         // 2. Create TWO active schedules on the same plan (Schedule 1 = target, Schedule 2 = control/isolation)
         String schedule1Payload = """
@@ -516,16 +519,17 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
                   "planId": "%s",
                   "name": "Turno Manhã — Principal",
                   "startDate": "%s",
+                  "endDate": "%s",
                   "timezone": "America/Sao_Paulo",
-                  "availableDaysOfWeek": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"],
-                  "slotsPerDay": 1,
-                  "slotWindows": [
-                    { "slotIndex": 0, "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false }
-                  ],
-                  "cycleTopicIds": ["%s", "%s", "%s"],
-                  "projectionHorizonDays": 14
+                  "weekDays": [
+                    { "dayOfWeek": "MONDAY", "slots": [{ "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "TUESDAY", "slots": [{ "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "WEDNESDAY", "slots": [{ "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "THURSDAY", "slots": [{ "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%4$s" }] },
+                    { "dayOfWeek": "FRIDAY", "slots": [{ "startTime": "08:00", "endTime": "09:30", "crossesMidnight": false, "topicId": "%5$s" }] }
+                  ]
                 }
-                """.formatted(planId, baseMonday, topicAId, topicBId, topicCId);
+                """.formatted(planId, baseMonday, endDate, topicAId, topicBId, topicCId);
 
         MvcResult sch1Res = mockMvc.perform(post("/api/v1/schedules")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -539,16 +543,15 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
                   "planId": "%s",
                   "name": "Turno Noite — Isolado",
                   "startDate": "%s",
+                  "endDate": "%s",
                   "timezone": "America/Sao_Paulo",
-                  "availableDaysOfWeek": ["MONDAY", "WEDNESDAY", "FRIDAY"],
-                  "slotsPerDay": 1,
-                  "slotWindows": [
-                    { "slotIndex": 0, "startTime": "20:00", "endTime": "21:30", "crossesMidnight": false }
-                  ],
-                  "cycleTopicIds": ["%s", "%s"],
-                  "projectionHorizonDays": 14
+                  "weekDays": [
+                    { "dayOfWeek": "MONDAY", "slots": [{ "startTime": "20:00", "endTime": "21:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "WEDNESDAY", "slots": [{ "startTime": "20:00", "endTime": "21:30", "crossesMidnight": false, "topicId": "%s" }] },
+                    { "dayOfWeek": "FRIDAY", "slots": [{ "startTime": "20:00", "endTime": "21:30", "crossesMidnight": false, "topicId": "%4$s" }] }
+                  ]
                 }
-                """.formatted(planId, baseMonday, topicBId, topicCId);
+                """.formatted(planId, baseMonday, endDate, topicBId, topicCId);
 
         MvcResult sch2Res = mockMvc.perform(post("/api/v1/schedules")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -648,11 +651,22 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code", is("HISTORICAL_DATA_PROTECTED")));
 
-        // 6. STRATEGY 2 — REABSORB_CIRCULAR on Wednesday (Topic B, R1)
-        // Current Round 1 has: Wed(B, PENDENTE) and Thu(C, PENDENTE). Round 2 starts on Fri(A), NextMon(B), NextTue(C).
-        // Expected: Thu(C) keeps EXACT same ID and date! Reabsorbed B goes to Fri (R1, isReabsorbed=true). Round 2 shifts to NextMon(A), NextTue(B), NextWed(C).
+        // 6. STRATEGY 2 — REABSORB_CIRCULAR on Wednesday (Topic B)
+        // First, open an extra AVAILABLE slot on Saturday (borrowing MONDAY's slot window) via SQL so existing session IDs remain untouched,
+        // creating a free model slot on satExtra!
+        jdbcTemplate.update(
+                """
+                INSERT INTO schedule_calendar_exceptions (id, schedule_id, exception_date, exception_type, reason, source_day_of_week)
+                VALUES (?, ?, ?, 'AVAILABLE', 'Sábado extra', 1)
+                """,
+                UUID.randomUUID(),
+                UUID.fromString(schedule1Id),
+                java.sql.Date.valueOf(satExtra)
+        );
+
         String wedSessionId = afterPushPending.get(0).get("id").asText();
         String thuSessionIdBeforeReabsorb = afterPushPending.get(1).get("id").asText();
+        String friSessionIdBeforeReabsorb = afterPushPending.get(2).get("id").asText();
 
         MvcResult reabsorbRes = mockMvc.perform(post("/api/v1/sessions/{sessionId}/miss", wedSessionId)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -664,34 +678,29 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
                                 """.formatted(wed)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.strategyApplied", is("REABSORB_CIRCULAR")))
+                .andExpect(jsonPath("$.noSlotAvailable", is(false)))
                 .andExpect(jsonPath("$.executionLog.outcome", is("NAO_CONCLUIDO")))
                 .andExpect(jsonPath("$.executionLog.rescheduleStrategy", is("REABSORB_CIRCULAR")))
                 .andReturn();
 
         JsonNode afterReabsorbPending = objectMapper.readTree(reabsorbRes.getResponse().getContentAsString())
                 .get("rescheduledSessions");
-        // Thu(C) preserved with identical ID & date (zero domino effect in current round)
+        // Thu(C) and Fri(A) preserved with identical IDs & dates (zero domino effect!)
         assertThat(afterReabsorbPending.get(0).get("id").asText()).isEqualTo(thuSessionIdBeforeReabsorb);
         assertThat(afterReabsorbPending.get(0).get("scheduledDate").asText()).isEqualTo(thu.toString());
         assertThat(afterReabsorbPending.get(0).get("topicId").asText()).isEqualTo(topicCId);
-        // Fri gets reabsorbed Topic B in Round 1
+        assertThat(afterReabsorbPending.get(1).get("id").asText()).isEqualTo(friSessionIdBeforeReabsorb);
         assertThat(afterReabsorbPending.get(1).get("scheduledDate").asText()).isEqualTo(fri.toString());
-        assertThat(afterReabsorbPending.get(1).get("topicId").asText()).isEqualTo(topicBId);
-        assertThat(afterReabsorbPending.get(1).get("cycleRound").asInt()).isEqualTo(1);
-        assertThat(afterReabsorbPending.get(1).get("isReabsorbed").asBoolean()).isTrue();
-        // Round 2 cleanly starts on NextMon(A), NextTue(B), NextWed(C)
-        assertThat(afterReabsorbPending.get(2).get("scheduledDate").asText()).isEqualTo(nextMon.toString());
-        assertThat(afterReabsorbPending.get(2).get("topicId").asText()).isEqualTo(topicAId);
-        assertThat(afterReabsorbPending.get(2).get("cycleRound").asInt()).isEqualTo(2);
-        assertThat(afterReabsorbPending.get(3).get("scheduledDate").asText()).isEqualTo(nextTue.toString());
-        assertThat(afterReabsorbPending.get(3).get("topicId").asText()).isEqualTo(topicBId);
-        assertThat(afterReabsorbPending.get(4).get("scheduledDate").asText()).isEqualTo(nextWed.toString());
-        assertThat(afterReabsorbPending.get(4).get("topicId").asText()).isEqualTo(topicCId);
+        assertThat(afterReabsorbPending.get(1).get("topicId").asText()).isEqualTo(topicAId);
+        // Sat extra gets reabsorbed Topic B
+        assertThat(afterReabsorbPending.get(2).get("scheduledDate").asText()).isEqualTo(satExtra.toString());
+        assertThat(afterReabsorbPending.get(2).get("topicId").asText()).isEqualTo(topicBId);
+        assertThat(afterReabsorbPending.get(2).get("isReabsorbed").asBoolean()).isTrue();
 
         // 7. STRATEGY 3 — KEEP_AS_IS on Thursday (Topic C)
-        // Expected: Thu(C) closed as NAO_CONCLUIDO, and Fri(reabsorbed B) + NextMon(A) remain 100% identical in ID and date!
-        String friReabsorbedIdBeforeKeep = afterReabsorbPending.get(1).get("id").asText();
-        String nextMonIdBeforeKeep = afterReabsorbPending.get(2).get("id").asText();
+        // Expected: Thu(C) closed as NAO_CONCLUIDO, and Fri + Sat(reabsorbed B) + NextMon remain 100% identical in ID and date!
+        String satReabsorbedIdBeforeKeep = afterReabsorbPending.get(2).get("id").asText();
+        String nextMonIdBeforeKeep = afterReabsorbPending.get(3).get("id").asText();
 
         MvcResult keepRes = mockMvc.perform(post("/api/v1/sessions/{sessionId}/miss", thuSessionIdBeforeReabsorb)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -709,10 +718,12 @@ class MultipleSchedulesAndRescheduleIntegrationTest extends AbstractPostgresInte
 
         JsonNode afterKeepPending = objectMapper.readTree(keepRes.getResponse().getContentAsString())
                 .get("rescheduledSessions");
-        assertThat(afterKeepPending.get(0).get("id").asText()).isEqualTo(friReabsorbedIdBeforeKeep);
+        assertThat(afterKeepPending.get(0).get("id").asText()).isEqualTo(friSessionIdBeforeReabsorb);
         assertThat(afterKeepPending.get(0).get("scheduledDate").asText()).isEqualTo(fri.toString());
-        assertThat(afterKeepPending.get(1).get("id").asText()).isEqualTo(nextMonIdBeforeKeep);
-        assertThat(afterKeepPending.get(1).get("scheduledDate").asText()).isEqualTo(nextMon.toString());
+        assertThat(afterKeepPending.get(1).get("id").asText()).isEqualTo(satReabsorbedIdBeforeKeep);
+        assertThat(afterKeepPending.get(1).get("scheduledDate").asText()).isEqualTo(satExtra.toString());
+        assertThat(afterKeepPending.get(2).get("id").asText()).isEqualTo(nextMonIdBeforeKeep);
+        assertThat(afterKeepPending.get(2).get("scheduledDate").asText()).isEqualTo(nextMon.toString());
 
         // 8. Verify 100% immutable history in PostgreSQL (1 CONCLUIDO + 3 NAO_CONCLUIDO = 4 append-only logs)
         Integer totalLogs = jdbcTemplate.queryForObject(

@@ -4,9 +4,7 @@ import com.cursocron.application.usecase.CyclicScheduleManagementService.Schedul
 import com.cursocron.domain.model.CyclicSchedule;
 import com.cursocron.domain.model.ScheduleStatus;
 
-import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -17,16 +15,13 @@ public record CyclicScheduleResponse(
         String name,
         ScheduleStatus status,
         LocalDate startDate,
+        LocalDate endDate,
         String timezone,
-        List<DayOfWeek> availableDaysOfWeek,
-        int slotsPerDay,
-        int activeSlotsCount
+        int weeklySlotsCount,
+        List<String> warnings
 ) {
     public static CyclicScheduleResponse from(ScheduleSummaryView view) {
         CyclicSchedule s = view.schedule();
-        List<DayOfWeek> sortedDays = s.availableDaysOfWeek().stream()
-                .sorted(Comparator.comparingInt(DayOfWeek::getValue))
-                .toList();
         return new CyclicScheduleResponse(
                 s.id(),
                 s.planId(),
@@ -34,11 +29,10 @@ public record CyclicScheduleResponse(
                 s.name(),
                 s.status(),
                 s.startDate(),
+                s.endDate(),
                 s.timezone().getId(),
-                sortedDays,
-                s.slotsPerDay(),
-                view.activeSlotsCount()
+                view.weeklySlotsCount(),
+                view.warnings() == null ? List.of() : List.copyOf(view.warnings())
         );
     }
 }
-

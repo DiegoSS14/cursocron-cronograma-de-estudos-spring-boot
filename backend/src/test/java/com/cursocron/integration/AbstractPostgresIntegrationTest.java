@@ -38,8 +38,7 @@ public abstract class AbstractPostgresIntegrationTest {
                     study_execution_logs,
                     scheduled_sessions,
                     schedule_calendar_exceptions,
-                    schedule_slot_windows,
-                    schedule_cycle_slots,
+                    schedule_day_slots,
                     cyclic_schedules,
                     study_topics,
                     study_plans

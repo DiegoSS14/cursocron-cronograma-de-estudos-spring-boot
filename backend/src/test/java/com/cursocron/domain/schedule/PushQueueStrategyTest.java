@@ -3,13 +3,12 @@ package com.cursocron.domain.schedule;
 import com.cursocron.domain.exception.HistoricalDataProtectedException;
 import com.cursocron.domain.model.CalendarExceptionType;
 import com.cursocron.domain.model.CyclicSchedule;
-import com.cursocron.domain.model.CyclicSchedule.CycleSlot;
+import com.cursocron.domain.model.DaySlot;
 import com.cursocron.domain.model.ExecutionOutcome;
 import com.cursocron.domain.model.ExecutionSource;
 import com.cursocron.domain.model.ParetoBlock;
 import com.cursocron.domain.model.RescheduleStrategy;
 import com.cursocron.domain.model.ScheduleCalendarException;
-import com.cursocron.domain.model.ScheduleSlotWindow;
 import com.cursocron.domain.model.ScheduleStatus;
 import com.cursocron.domain.model.ScheduledSession;
 import com.cursocron.domain.model.SessionStatus;
@@ -17,6 +16,7 @@ import com.cursocron.domain.model.StudyExecutionLog;
 import com.cursocron.domain.model.StudyTopic;
 import com.cursocron.domain.model.TopicPriority;
 import com.cursocron.domain.model.TopicStatus;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +30,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -63,22 +64,20 @@ class PushQueueStrategyTest {
     @Test
     @DisplayName("PUSH_QUEUE: Deve deslocar +1 dia disponível em cascata saltando finais de semana e exceções BLOCKED")
     void shouldPushQueueInCascadeSkippingWeekendsAndBlockedExceptions() {
-        // Mon..Fri available; Mon 2026-12-21 is BLOCKED -> Friday 2026-12-18 must jump over Sat/Sun/Mon to Tue 2026-12-22
         LocalDate fri = LocalDate.of(2026, 12, 18);
         LocalDate blockedMon = LocalDate.of(2026, 12, 21);
         LocalDate tue = LocalDate.of(2026, 12, 22);
         LocalDate wed = LocalDate.of(2026, 12, 23);
         LocalDate thu = LocalDate.of(2026, 12, 24);
 
-        CyclicSchedule schedule = buildSchedule(
+        CyclicSchedule schedule = buildUniformSchedule(
                 LocalDate.of(2026, 12, 17),
+                LocalDate.of(2026, 12, 31),
                 Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 30), false)),
-                List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2)
-                ),
+                List.of(LocalTime.of(19, 0)),
+                List.of(LocalTime.of(20, 30)),
+                false,
+                topicA.id(),
                 List.of(new ScheduleCalendarException(
                         UUID.randomUUID(), blockedMon, CalendarExceptionType.BLOCKED, "Recesso"
                 ))
@@ -89,7 +88,6 @@ class PushQueueStrategyTest {
         ScheduledSession futureTue = session(scheduleId, topicB.id(), tue, 0, 2, 1, SessionStatus.PENDENTE);
         ScheduledSession futureWed = session(scheduleId, topicC.id(), wed, 0, 2, 2, SessionStatus.PENDENTE);
 
-        // Include a session from ANOTHER schedule to verify strict scheduleId isolation
         UUID otherScheduleId = UUID.randomUUID();
         ScheduledSession otherScheduleSession = session(otherScheduleId, topicB.id(), fri, 0, 1, 0, SessionStatus.PENDENTE);
 
@@ -103,9 +101,10 @@ class PushQueueStrategyTest {
                 FIXED_NOW
         );
 
-        // 1. Target closed as NAO_CONCLUIDO + valid immutable execution log
         assertThat(outcome.closedSession().id()).isEqualTo(targetFri.id());
         assertThat(outcome.closedSession().status()).isEqualTo(SessionStatus.NAO_CONCLUIDO);
+        assertThat(outcome.unplacedCount()).isZero();
+        assertThat(outcome.noSlotAvailable()).isFalse();
 
         StudyExecutionLog log = outcome.immutableLogEntry();
         assertThat(log.outcome()).isEqualTo(ExecutionOutcome.NAO_CONCLUIDO);
@@ -123,12 +122,10 @@ class PushQueueStrategyTest {
         assertThat(log.scheduleNameSnapshot()).isEqualTo(schedule.name());
         assertThat(log.resultingTopicStatus()).isEqualTo(topicA.status());
 
-        // 2. Only future PENDENTE sessions of the target schedule are removed (never past CONCLUIDO or other schedules)
         assertThat(outcome.sessionsToRemove())
                 .containsExactlyInAnyOrder(futureTue.id(), futureWed.id())
                 .doesNotContain(pastCompleted.id(), targetFri.id(), otherScheduleSession.id());
 
-        // 3. Cascade shifted +1 available day: A -> Tue, B -> Wed, C -> Thu (Sat/Sun/BLOCKED Mon skipped!)
         assertThat(outcome.sessionsToCreateOrUpdate()).hasSize(3);
         assertThat(outcome.sessionsToCreateOrUpdate())
                 .extracting(ScheduledSession::topicId)
@@ -152,20 +149,18 @@ class PushQueueStrategyTest {
         LocalDate wed = LocalDate.of(2026, 12, 16);
         LocalDate thu = LocalDate.of(2026, 12, 17);
 
-        CyclicSchedule schedule = buildSchedule(
+        CyclicSchedule schedule = buildUniformSchedule(
                 mon,
+                LocalDate.of(2026, 12, 31),
                 Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
-                List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2)
-                ),
+                List.of(LocalTime.of(19, 0)),
+                List.of(LocalTime.of(20, 0)),
+                false,
+                topicA.id(),
                 List.of()
         );
 
         ScheduledSession targetMon = session(scheduleId, topicA.id(), mon, 0, 1, 0, SessionStatus.PENDENTE);
-        // Tuesday was already completed early -> MUST NOT be removed or overwritten!
         ScheduledSession completedTue = session(scheduleId, topicB.id(), tue, 0, 1, 1, SessionStatus.CONCLUIDO);
         ScheduledSession pendingWed = session(scheduleId, topicC.id(), wed, 0, 1, 2, SessionStatus.PENDENTE);
 
@@ -183,13 +178,13 @@ class PushQueueStrategyTest {
                 .containsExactly(pendingWed.id())
                 .doesNotContain(completedTue.id());
 
-        // Tuesday is occupied by completedTue -> A lands on Wed, C shifts to Thu
         assertThat(outcome.sessionsToCreateOrUpdate())
                 .extracting(ScheduledSession::topicId, ScheduledSession::scheduledDate)
                 .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple(topicA.id(), wed),
-                        org.assertj.core.groups.Tuple.tuple(topicC.id(), thu)
+                        Tuple.tuple(topicA.id(), wed),
+                        Tuple.tuple(topicC.id(), thu)
                 );
+        assertThat(outcome.unplacedCount()).isZero();
     }
 
     @Test
@@ -199,19 +194,18 @@ class PushQueueStrategyTest {
         LocalDate tue = LocalDate.of(2026, 12, 15);
         LocalDate wed = LocalDate.of(2026, 12, 16);
         LocalDate thu = LocalDate.of(2026, 12, 17);
-        LocalDate friRef = LocalDate.of(2026, 12, 18); // referenceDate is Friday
+        LocalDate friRef = LocalDate.of(2026, 12, 18);
         LocalDate nextMon = LocalDate.of(2026, 12, 21);
         LocalDate nextTue = LocalDate.of(2026, 12, 22);
 
-        CyclicSchedule schedule = buildSchedule(
+        CyclicSchedule schedule = buildUniformSchedule(
                 mon,
+                LocalDate.of(2026, 12, 31),
                 Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
-                List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2)
-                ),
+                List.of(LocalTime.of(19, 0)),
+                List.of(LocalTime.of(20, 0)),
+                false,
+                topicA.id(),
                 List.of()
         );
 
@@ -232,21 +226,80 @@ class PushQueueStrategyTest {
                 FIXED_NOW
         );
 
-        // Overdue Tuesday (< referenceDate) and terminal sessions remain untouched (FR-019)
         assertThat(outcome.sessionsToRemove())
                 .containsExactlyInAnyOrder(todayFri.id(), futureMon.id())
                 .doesNotContain(overdueTue.id(), completedWed.id(), missedThu.id());
 
-        // All newly created sessions are on or after referenceDate (Fri -> Mon -> Tue)
         assertThat(outcome.sessionsToCreateOrUpdate())
                 .allSatisfy(s -> assertThat(s.scheduledDate()).isAfterOrEqualTo(friRef));
         assertThat(outcome.sessionsToCreateOrUpdate())
                 .extracting(ScheduledSession::topicId, ScheduledSession::scheduledDate)
                 .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple(topicA.id(), friRef),
-                        org.assertj.core.groups.Tuple.tuple(topicB.id(), nextMon),
-                        org.assertj.core.groups.Tuple.tuple(topicC.id(), nextTue)
+                        Tuple.tuple(topicA.id(), friRef),
+                        Tuple.tuple(topicB.id(), nextMon),
+                        Tuple.tuple(topicC.id(), nextTue)
                 );
+    }
+
+    @Test
+    @DisplayName("PUSH_QUEUE (US1): Deve limitar o empurrão em endDate e informar unplacedCount para itens excedentes")
+    void shouldClampPushQueueAtEndDateAndReportUnplacedCount() {
+        LocalDate mon = LocalDate.of(2026, 12, 14);
+        LocalDate tue = LocalDate.of(2026, 12, 15);
+        LocalDate wedEnd = LocalDate.of(2026, 12, 16); // endDate!
+
+        // Overnight slot on endDate (23:00-00:30) must still be valid on wedEnd because scheduledDate == endDate
+        CyclicSchedule schedule = buildUniformSchedule(
+                mon,
+                wedEnd,
+                Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
+                List.of(LocalTime.of(23, 0)),
+                List.of(LocalTime.of(0, 30)),
+                true,
+                topicA.id(),
+                List.of()
+        );
+
+        ScheduledSession sMon = session(scheduleId, topicA.id(), mon, 0, 1, 0, SessionStatus.PENDENTE);
+        ScheduledSession sTue = session(scheduleId, topicB.id(), tue, 0, 1, 1, SessionStatus.PENDENTE);
+        ScheduledSession sWed = session(scheduleId, topicC.id(), wedEnd, 0, 1, 2, SessionStatus.PENDENTE);
+
+        // Miss Mon -> 3 items to place (A, B, C), but only 2 slots remain <= wedEnd (Tue, Wed)
+        RescheduleOutcome outcome = engine.applyMissedSessionStrategy(
+                schedule,
+                List.of(topicA, topicB, topicC),
+                List.of(sMon, sTue, sWed),
+                sMon.id(),
+                RescheduleStrategy.PUSH_QUEUE,
+                mon,
+                FIXED_NOW
+        );
+
+        assertThat(outcome.closedSession().status()).isEqualTo(SessionStatus.NAO_CONCLUIDO);
+        assertThat(outcome.sessionsToRemove()).containsExactlyInAnyOrder(sTue.id(), sWed.id());
+        assertThat(outcome.sessionsToCreateOrUpdate())
+                .extracting(ScheduledSession::topicId, ScheduledSession::scheduledDate)
+                .containsExactly(
+                        Tuple.tuple(topicA.id(), tue),
+                        Tuple.tuple(topicB.id(), wedEnd)
+                );
+        assertThat(outcome.sessionsToCreateOrUpdate())
+                .allSatisfy(s -> assertThat(s.scheduledDate()).isBeforeOrEqualTo(wedEnd));
+        assertThat(outcome.unplacedCount()).isEqualTo(1);
+        assertThat(outcome.noSlotAvailable()).isFalse();
+
+        // Miss on the very last slot of endDate -> 0 free slots left, unplacedCount = 1
+        RescheduleOutcome lastDayMiss = engine.applyMissedSessionStrategy(
+                schedule,
+                List.of(topicA, topicB, topicC),
+                List.of(sWed),
+                sWed.id(),
+                RescheduleStrategy.PUSH_QUEUE,
+                wedEnd,
+                FIXED_NOW
+        );
+        assertThat(lastDayMiss.sessionsToCreateOrUpdate()).isEmpty();
+        assertThat(lastDayMiss.unplacedCount()).isEqualTo(1);
     }
 
     @Test
@@ -256,18 +309,14 @@ class PushQueueStrategyTest {
         LocalDate tue = LocalDate.of(2026, 12, 15);
         LocalDate wed = LocalDate.of(2026, 12, 16);
 
-        CyclicSchedule schedule = buildSchedule(
+        CyclicSchedule schedule = buildUniformSchedule(
                 mon,
+                LocalDate.of(2026, 12, 31),
                 Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
-                List.of(
-                        new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(8, 0), LocalTime.of(9, 0), false),
-                        new ScheduleSlotWindow(UUID.randomUUID(), 1, LocalTime.of(19, 0), LocalTime.of(20, 0), false)
-                ),
-                List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1),
-                        new CycleSlot(UUID.randomUUID(), topicC.id(), 2)
-                ),
+                List.of(LocalTime.of(8, 0), LocalTime.of(19, 0)),
+                List.of(LocalTime.of(9, 0), LocalTime.of(20, 0)),
+                false,
+                topicA.id(),
                 List.of()
         );
 
@@ -285,6 +334,7 @@ class PushQueueStrategyTest {
         );
 
         assertThat(run2.sessionsToRemove()).isEqualTo(run1.sessionsToRemove());
+        assertThat(run2.unplacedCount()).isEqualTo(run1.unplacedCount());
         assertThat(run2.sessionsToCreateOrUpdate()).hasSize(run1.sessionsToCreateOrUpdate().size());
         for (int i = 0; i < run1.sessionsToCreateOrUpdate().size(); i++) {
             ScheduledSession a = run1.sessionsToCreateOrUpdate().get(i);
@@ -294,20 +344,17 @@ class PushQueueStrategyTest {
             assertThat(b.slotIndex()).isEqualTo(a.slotIndex());
             assertThat(b.plannedStartAt()).isEqualTo(a.plannedStartAt());
             assertThat(b.plannedEndAt()).isEqualTo(a.plannedEndAt());
-            assertThat(b.cycleRound()).isEqualTo(a.cycleRound());
-            assertThat(b.cyclePosition()).isEqualTo(a.cyclePosition());
         }
-        // Verify multi-slot shift: A -> Mon slot 1, B -> Tue slot 0, C -> Tue slot 1, A -> Wed slot 0
+
         assertThat(run1.sessionsToCreateOrUpdate())
                 .extracting(ScheduledSession::topicId, ScheduledSession::scheduledDate, ScheduledSession::slotIndex)
                 .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple(topicA.id(), mon, 1),
-                        org.assertj.core.groups.Tuple.tuple(topicB.id(), tue, 0),
-                        org.assertj.core.groups.Tuple.tuple(topicC.id(), tue, 1),
-                        org.assertj.core.groups.Tuple.tuple(topicA.id(), wed, 0)
+                        Tuple.tuple(topicA.id(), mon, 1),
+                        Tuple.tuple(topicB.id(), tue, 0),
+                        Tuple.tuple(topicC.id(), tue, 1),
+                        Tuple.tuple(topicA.id(), wed, 0)
                 );
 
-        // Terminal session must throw HistoricalDataProtectedException
         ScheduledSession alreadyClosed = s1.markMissed(FIXED_NOW);
         assertThatThrownBy(() -> engine.applyMissedSessionStrategy(
                 schedule,
@@ -338,25 +385,39 @@ class PushQueueStrategyTest {
         );
     }
 
-    private CyclicSchedule buildSchedule(
+    private CyclicSchedule buildUniformSchedule(
             LocalDate startDate,
+            LocalDate endDate,
             Set<DayOfWeek> days,
-            List<ScheduleSlotWindow> windows,
-            List<CycleSlot> slots,
+            List<LocalTime> starts,
+            List<LocalTime> ends,
+            boolean crossesMidnight,
+            UUID defaultTopicId,
             List<ScheduleCalendarException> exceptions
     ) {
+        List<DaySlot> daySlots = new ArrayList<>();
+        for (DayOfWeek day : days) {
+            for (int pos = 0; pos < starts.size(); pos++) {
+                daySlots.add(new DaySlot(
+                        UUID.randomUUID(),
+                        day,
+                        pos,
+                        starts.get(pos),
+                        ends.get(pos),
+                        crossesMidnight,
+                        defaultTopicId
+                ));
+            }
+        }
         return new CyclicSchedule(
                 scheduleId,
                 planId,
                 "Turno Noturno — Núcleo 80/20",
                 ScheduleStatus.ATIVO,
                 startDate,
+                endDate,
                 SAO_PAULO,
-                CyclicSchedule.toBitmask(days),
-                windows.size(),
-                28,
-                slots,
-                windows,
+                daySlots,
                 exceptions,
                 FIXED_NOW,
                 FIXED_NOW

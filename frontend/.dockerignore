@@ -1,0 +1,14 @@
+node_modules/
+.next/
+out/
+coverage/
+.vitest/
+.git/
+.gitignore
+Dockerfile*
+.dockerignore
+*.log*
+.env*
+.idea/
+.vscode/
+

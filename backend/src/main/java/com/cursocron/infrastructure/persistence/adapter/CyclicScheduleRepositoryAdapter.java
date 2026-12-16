@@ -5,13 +5,11 @@ import com.cursocron.domain.model.CyclicSchedule;
 import com.cursocron.domain.model.ScheduleStatus;
 import com.cursocron.infrastructure.persistence.entity.CyclicScheduleJpaEntity;
 import com.cursocron.infrastructure.persistence.entity.ScheduleCalendarExceptionJpaEntity;
-import com.cursocron.infrastructure.persistence.entity.ScheduleCycleSlotJpaEntity;
-import com.cursocron.infrastructure.persistence.entity.ScheduleSlotWindowJpaEntity;
+import com.cursocron.infrastructure.persistence.entity.ScheduleDaySlotJpaEntity;
 import com.cursocron.infrastructure.persistence.mapper.CyclicSchedulePersistenceMapper;
 import com.cursocron.infrastructure.persistence.repository.CyclicScheduleSpringDataRepository;
 import com.cursocron.infrastructure.persistence.repository.ScheduleCalendarExceptionSpringDataRepository;
-import com.cursocron.infrastructure.persistence.repository.ScheduleCycleSlotSpringDataRepository;
-import com.cursocron.infrastructure.persistence.repository.ScheduleSlotWindowSpringDataRepository;
+import com.cursocron.infrastructure.persistence.repository.ScheduleDaySlotSpringDataRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -25,23 +23,20 @@ import java.util.stream.Collectors;
 public class CyclicScheduleRepositoryAdapter implements CyclicScheduleRepositoryPort {
 
     private final CyclicScheduleSpringDataRepository scheduleRepository;
-    private final ScheduleCycleSlotSpringDataRepository cycleSlotRepository;
-    private final ScheduleSlotWindowSpringDataRepository slotWindowRepository;
+    private final ScheduleDaySlotSpringDataRepository daySlotRepository;
     private final ScheduleCalendarExceptionSpringDataRepository exceptionRepository;
     private final CyclicSchedulePersistenceMapper mapper;
     private final JdbcTemplate jdbcTemplate;
 
     public CyclicScheduleRepositoryAdapter(
             CyclicScheduleSpringDataRepository scheduleRepository,
-            ScheduleCycleSlotSpringDataRepository cycleSlotRepository,
-            ScheduleSlotWindowSpringDataRepository slotWindowRepository,
+            ScheduleDaySlotSpringDataRepository daySlotRepository,
             ScheduleCalendarExceptionSpringDataRepository exceptionRepository,
             CyclicSchedulePersistenceMapper mapper,
             JdbcTemplate jdbcTemplate
     ) {
         this.scheduleRepository = scheduleRepository;
-        this.cycleSlotRepository = cycleSlotRepository;
-        this.slotWindowRepository = slotWindowRepository;
+        this.daySlotRepository = daySlotRepository;
         this.exceptionRepository = exceptionRepository;
         this.mapper = mapper;
         this.jdbcTemplate = jdbcTemplate;
@@ -52,16 +47,10 @@ public class CyclicScheduleRepositoryAdapter implements CyclicScheduleRepository
         CyclicScheduleJpaEntity saved = scheduleRepository.saveAndFlush(mapper.toEntity(schedule));
 
         // Replace child rows with explicit flush between delete and insert to avoid UNIQUE violations
-        cycleSlotRepository.deleteByScheduleId(saved.getId());
-        cycleSlotRepository.flush();
-        List<ScheduleCycleSlotJpaEntity> savedSlots = cycleSlotRepository.saveAllAndFlush(
-                mapper.toCycleSlotEntities(schedule)
-        );
-
-        slotWindowRepository.deleteByScheduleId(saved.getId());
-        slotWindowRepository.flush();
-        List<ScheduleSlotWindowJpaEntity> savedWindows = slotWindowRepository.saveAllAndFlush(
-                mapper.toSlotWindowEntities(schedule)
+        daySlotRepository.deleteByScheduleId(saved.getId());
+        daySlotRepository.flush();
+        List<ScheduleDaySlotJpaEntity> savedDaySlots = daySlotRepository.saveAllAndFlush(
+                mapper.toDaySlotEntities(schedule)
         );
 
         exceptionRepository.deleteByScheduleId(saved.getId());
@@ -70,7 +59,7 @@ public class CyclicScheduleRepositoryAdapter implements CyclicScheduleRepository
                 mapper.toCalendarExceptionEntities(schedule)
         );
 
-        return mapper.toDomain(saved, savedSlots, savedWindows, savedExceptions);
+        return mapper.toDomain(saved, savedDaySlots, savedExceptions);
     }
 
     @Override
@@ -78,8 +67,7 @@ public class CyclicScheduleRepositoryAdapter implements CyclicScheduleRepository
         return scheduleRepository.findById(scheduleId)
                 .map(entity -> mapper.toDomain(
                         entity,
-                        cycleSlotRepository.findByScheduleIdOrderBySlotOrderAsc(scheduleId),
-                        slotWindowRepository.findByScheduleIdOrderBySlotIndexAsc(scheduleId),
+                        daySlotRepository.findByScheduleIdOrderByDayOfWeekAscPositionAsc(scheduleId),
                         exceptionRepository.findByScheduleIdOrderByExceptionDateAsc(scheduleId)
                 ));
     }
@@ -131,15 +119,10 @@ public class CyclicScheduleRepositoryAdapter implements CyclicScheduleRepository
         }
         List<UUID> ids = entities.stream().map(CyclicScheduleJpaEntity::getId).toList();
 
-        Map<UUID, List<ScheduleCycleSlotJpaEntity>> slotsBySchedule = cycleSlotRepository
-                .findByScheduleIdInOrderBySlotOrderAsc(ids)
+        Map<UUID, List<ScheduleDaySlotJpaEntity>> slotsBySchedule = daySlotRepository
+                .findByScheduleIdInOrderByDayOfWeekAscPositionAsc(ids)
                 .stream()
-                .collect(Collectors.groupingBy(ScheduleCycleSlotJpaEntity::getScheduleId));
-
-        Map<UUID, List<ScheduleSlotWindowJpaEntity>> windowsBySchedule = slotWindowRepository
-                .findByScheduleIdInOrderBySlotIndexAsc(ids)
-                .stream()
-                .collect(Collectors.groupingBy(ScheduleSlotWindowJpaEntity::getScheduleId));
+                .collect(Collectors.groupingBy(ScheduleDaySlotJpaEntity::getScheduleId));
 
         Map<UUID, List<ScheduleCalendarExceptionJpaEntity>> exceptionsBySchedule = exceptionRepository
                 .findByScheduleIdInOrderByExceptionDateAsc(ids)
@@ -150,10 +133,8 @@ public class CyclicScheduleRepositoryAdapter implements CyclicScheduleRepository
                 .map(entity -> mapper.toDomain(
                         entity,
                         slotsBySchedule.getOrDefault(entity.getId(), List.of()),
-                        windowsBySchedule.getOrDefault(entity.getId(), List.of()),
                         exceptionsBySchedule.getOrDefault(entity.getId(), List.of())
                 ))
                 .toList();
     }
 }
-

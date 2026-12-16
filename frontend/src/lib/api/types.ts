@@ -131,42 +131,67 @@ export interface StudyPlanDetailResponse {
   lowRiskTopics: StudyTopicResponse[];
 }
 
-export interface SlotWindowDto {
-  slotIndex: number;
+export type ScheduleWarningCode = "END_DATE_IN_PAST" | string;
+
+export interface DaySlotDto {
   startTime: string;
   endTime: string;
   crossesMidnight?: boolean;
+  topicId: string;
+}
+
+export interface WeekDaySlotsDto {
+  dayOfWeek: DayOfWeekIso;
+  slots: DaySlotDto[];
+}
+
+export interface DaySlotTopicResponse {
+  id: string;
+  subject: string;
+  title: string;
+  block: ParetoBlock;
+  priority: TopicPriority;
+  status: TopicStatus;
+  eligibleForProjection: boolean;
+}
+
+export interface DaySlotResponse {
+  position: number;
+  startTime: string;
+  endTime: string;
+  crossesMidnight: boolean;
+  topic: DaySlotTopicResponse;
+}
+
+export interface WeekDaySlotsResponse {
+  dayOfWeek: DayOfWeekIso;
+  slots: DaySlotResponse[];
 }
 
 export interface CalendarExceptionDto {
   exceptionDate: string;
   exceptionType: CalendarExceptionType;
   reason?: string | null;
+  sourceDayOfWeek?: DayOfWeekIso | null;
 }
 
 export interface CreateScheduleRequest {
   planId: string;
   name: string;
   startDate: string;
+  endDate: string;
   timezone: string;
-  availableDaysOfWeek: DayOfWeekIso[];
-  slotsPerDay: number;
-  slotWindows: SlotWindowDto[];
-  cycleTopicIds: string[];
+  weekDays: WeekDaySlotsDto[];
   calendarExceptions?: CalendarExceptionDto[];
-  projectionHorizonDays?: number;
 }
 
 export interface UpdateScheduleRequest {
   name: string;
   startDate: string;
+  endDate: string;
   timezone: string;
-  availableDaysOfWeek: DayOfWeekIso[];
-  slotsPerDay: number;
-  slotWindows: SlotWindowDto[];
-  cycleTopicIds: string[];
+  weekDays: WeekDaySlotsDto[];
   calendarExceptions?: CalendarExceptionDto[];
-  projectionHorizonDays?: number;
   referenceDate?: string;
 }
 
@@ -182,27 +207,14 @@ export interface CyclicScheduleResponse {
   name: string;
   status: ScheduleStatus;
   startDate: string;
+  endDate: string;
   timezone: string;
-  availableDaysOfWeek: DayOfWeekIso[];
-  slotsPerDay: number;
-  activeSlotsCount: number;
-}
-
-export interface CycleSlotResponse {
-  slotOrder: number;
-  topicId: string;
-  subject: string;
-  title: string;
-  block: ParetoBlock;
-  priority: TopicPriority;
-  status: TopicStatus;
-  eligibleForProjection: boolean;
+  weeklySlotsCount: number;
+  warnings: ScheduleWarningCode[];
 }
 
 export interface CyclicScheduleDetailResponse extends CyclicScheduleResponse {
-  projectionHorizonDays: number;
-  slotWindows: SlotWindowDto[];
-  cycleSlots: CycleSlotResponse[];
+  weekDays: WeekDaySlotsResponse[];
   calendarExceptions: CalendarExceptionDto[];
 }
 
@@ -252,6 +264,8 @@ export interface MissSessionResultResponse {
   strategyApplied: RescheduleStrategy;
   affectedScheduleId: string;
   rescheduledSessions: ScheduledSessionResponse[];
+  unplacedCount: number;
+  noSlotAvailable: boolean;
 }
 
 export interface ExecutionLogResponse {

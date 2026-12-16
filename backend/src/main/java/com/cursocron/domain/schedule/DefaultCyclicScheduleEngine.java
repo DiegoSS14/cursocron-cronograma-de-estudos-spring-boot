@@ -4,7 +4,7 @@ import com.cursocron.domain.exception.DomainValidationException;
 import com.cursocron.domain.exception.HistoricalDataProtectedException;
 import com.cursocron.domain.exception.ResourceNotFoundException;
 import com.cursocron.domain.model.CyclicSchedule;
-import com.cursocron.domain.model.CyclicSchedule.CycleSlot;
+import com.cursocron.domain.model.DaySlot;
 import com.cursocron.domain.model.ExecutionOutcome;
 import com.cursocron.domain.model.ExecutionSource;
 import com.cursocron.domain.model.RescheduleStrategy;
@@ -86,25 +86,16 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
         LocalDate effectiveAnchor = anchorDate.isBefore(schedule.startDate())
                 ? schedule.startDate()
                 : anchorDate;
+        LocalDate effectiveEnd = horizonEndDate.isAfter(schedule.endDate())
+                ? schedule.endDate()
+                : horizonEndDate;
 
-        if (horizonEndDate.isBefore(effectiveAnchor)) {
+        if (effectiveEnd.isBefore(effectiveAnchor)) {
             return List.of();
         }
 
         Map<UUID, StudyTopic> topicById = (planTopics == null ? List.<StudyTopic>of() : planTopics).stream()
                 .collect(Collectors.toMap(StudyTopic::id, Function.identity(), (a, b) -> a));
-
-        List<CycleSlot> eligibleSlots = schedule.cycleSlots().stream()
-                .sorted(Comparator.comparingInt(CycleSlot::slotOrder))
-                .filter(slot -> {
-                    StudyTopic topic = topicById.get(slot.topicId());
-                    return topic != null && topic.isEligibleForCycleProjection();
-                })
-                .toList();
-
-        if (eligibleSlots.isEmpty()) {
-            return List.of();
-        }
 
         List<ScheduledSession> scheduleExisting = (existingSessions == null ? List.<ScheduledSession>of() : existingSessions)
                 .stream()
@@ -112,8 +103,8 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
                 .toList();
 
         // Preserved sessions:
-        // 1. ALL terminal sessions (CONCLUIDO | NAO_CONCLUIDO) regardless of date (immutable history - FR-009)
-        // 2. All PENDENTE sessions strictly before effectiveAnchor (overdue or already projected before lazy extension)
+        // 1. ALL terminal sessions (CONCLUIDO | NAO_CONCLUIDO) regardless of date (immutable history)
+        // 2. All PENDENTE sessions strictly before effectiveAnchor
         List<ScheduledSession> preservedSessions = scheduleExisting.stream()
                 .filter(s -> s.isTerminal() || s.scheduledDate().isBefore(effectiveAnchor))
                 .sorted(CHRONOLOGICAL_SESSION_ORDER)
@@ -124,37 +115,8 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
             occupiedSlots.add(new DateSlotKey(preserved.scheduledDate(), preserved.slotIndex()));
         }
 
-        // Determine deterministic starting point (cycleRound, index inside eligibleSlots)
-        int currentRound = 1;
-        int nextEligibleIndex = 0;
-
-        ScheduledSession lastRegularPreserved = null;
-        for (ScheduledSession preserved : preservedSessions) {
-            if (!preserved.isReabsorbed()) {
-                lastRegularPreserved = preserved;
-            }
-        }
-
-        if (lastRegularPreserved != null) {
-            int lastCyclePosition = lastRegularPreserved.cyclePosition();
-            int foundIndex = -1;
-            for (int i = 0; i < eligibleSlots.size(); i++) {
-                if (eligibleSlots.get(i).slotOrder() > lastCyclePosition) {
-                    foundIndex = i;
-                    break;
-                }
-            }
-            if (foundIndex >= 0) {
-                currentRound = lastRegularPreserved.cycleRound();
-                nextEligibleIndex = foundIndex;
-            } else {
-                currentRound = lastRegularPreserved.cycleRound() + 1;
-                nextEligibleIndex = 0;
-            }
-        }
-
         List<AvailableSlotTimeline.SlotOccurrence> timeline =
-                AvailableSlotTimeline.generate(schedule, effectiveAnchor, horizonEndDate);
+                AvailableSlotTimeline.generate(schedule, effectiveAnchor, effectiveEnd);
 
         if (timeline.isEmpty()) {
             return List.of();
@@ -163,36 +125,38 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
         OffsetDateTime now = OffsetDateTime.now(clock);
         List<ScheduledSession> projected = new ArrayList<>();
 
-        for (AvailableSlotTimeline.SlotOccurrence slot : timeline) {
-            DateSlotKey key = new DateSlotKey(slot.scheduledDate(), slot.slotIndex());
+        for (AvailableSlotTimeline.SlotOccurrence occ : timeline) {
+            DateSlotKey key = new DateSlotKey(occ.scheduledDate(), occ.slotIndex());
             if (occupiedSlots.contains(key)) {
                 continue;
             }
 
-            CycleSlot cycleSlot = eligibleSlots.get(nextEligibleIndex);
+            DaySlot daySlot = occ.daySlot();
+            StudyTopic topic = topicById.get(daySlot.topicId());
+            if (topic == null || !topic.isEligibleForCycleProjection()) {
+                continue;
+            }
+
+            int cycleRound = schedule.cycleRoundForDate(occ.scheduledDate());
+            int cyclePosition = schedule.weeklyOrdinalOf(daySlot);
+
             projected.add(new ScheduledSession(
                     UUID.randomUUID(),
                     schedule.planId(),
                     schedule.id(),
-                    cycleSlot.topicId(),
-                    slot.scheduledDate(),
-                    slot.slotIndex(),
-                    slot.plannedStartAt(),
-                    slot.plannedEndAt(),
-                    currentRound,
-                    cycleSlot.slotOrder(),
+                    daySlot.topicId(),
+                    occ.scheduledDate(),
+                    occ.slotIndex(),
+                    occ.plannedStartAt(),
+                    occ.plannedEndAt(),
+                    cycleRound,
+                    cyclePosition,
                     false,
                     null,
                     SessionStatus.PENDENTE,
                     now,
                     now
             ));
-
-            nextEligibleIndex++;
-            if (nextEligibleIndex >= eligibleSlots.size()) {
-                nextEligibleIndex = 0;
-                currentRound++;
-            }
         }
 
         return List.copyOf(projected);
@@ -284,7 +248,9 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
                     closedSession,
                     immutableLogEntry,
                     List.of(),
-                    List.of()
+                    List.of(),
+                    0,
+                    false
             );
             case PUSH_QUEUE -> applyPushQueue(
                     schedule,
@@ -298,7 +264,6 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
             );
             case REABSORB_CIRCULAR -> applyReabsorbCircular(
                     schedule,
-                    topicById,
                     sameScheduleSessions,
                     targetSession,
                     closedSession,
@@ -348,15 +313,19 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
         }
         itemsToPlace.addAll(futurePendingToShift);
 
+        List<UUID> sessionsToRemove = futurePendingToShift.stream()
+                .map(ScheduledSession::id)
+                .toList();
+
         if (itemsToPlace.isEmpty()) {
-            return new RescheduleOutcome(closedSession, immutableLogEntry, List.of(), List.of());
+            return new RescheduleOutcome(closedSession, immutableLogEntry, sessionsToRemove, List.of(), 0, false);
         }
 
         LocalDate searchStart = targetIsOverdue ? referenceDate : targetSession.scheduledDate();
         LocalDate strictlyAfterDate = targetIsOverdue ? null : targetSession.scheduledDate();
         int strictlyAfterSlotIndex = targetIsOverdue ? -1 : targetSession.slotIndex();
 
-        List<AvailableSlotTimeline.SlotOccurrence> freeSlots = collectNextFreeSlots(
+        List<AvailableSlotTimeline.SlotOccurrence> freeSlots = collectNextFreeSlotsUpToEndDate(
                 schedule,
                 searchStart,
                 referenceDate,
@@ -366,8 +335,11 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
                 itemsToPlace.size()
         );
 
-        List<ScheduledSession> created = new ArrayList<>(itemsToPlace.size());
-        for (int i = 0; i < itemsToPlace.size(); i++) {
+        int placedCount = Math.min(itemsToPlace.size(), freeSlots.size());
+        int unplacedCount = itemsToPlace.size() - placedCount;
+
+        List<ScheduledSession> created = new ArrayList<>(placedCount);
+        for (int i = 0; i < placedCount; i++) {
             ScheduledSession source = itemsToPlace.get(i);
             AvailableSlotTimeline.SlotOccurrence slot = freeSlots.get(i);
             created.add(new ScheduledSession(
@@ -389,16 +361,18 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
             ));
         }
 
-        List<UUID> sessionsToRemove = futurePendingToShift.stream()
-                .map(ScheduledSession::id)
-                .toList();
-
-        return new RescheduleOutcome(closedSession, immutableLogEntry, sessionsToRemove, created);
+        return new RescheduleOutcome(
+                closedSession,
+                immutableLogEntry,
+                sessionsToRemove,
+                created,
+                unplacedCount,
+                false
+        );
     }
 
     private RescheduleOutcome applyReabsorbCircular(
             CyclicSchedule schedule,
-            Map<UUID, StudyTopic> topicById,
             List<ScheduledSession> sameScheduleSessions,
             ScheduledSession targetSession,
             ScheduledSession closedSession,
@@ -408,125 +382,60 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
             OffsetDateTime now
     ) {
         if (!targetTopic.isEligibleForCycleProjection()) {
-            return new RescheduleOutcome(closedSession, immutableLogEntry, List.of(), List.of());
+            return new RescheduleOutcome(closedSession, immutableLogEntry, List.of(), List.of(), 0, false);
         }
 
-        int targetRound = targetSession.cycleRound();
         boolean targetIsOverdue = targetSession.scheduledDate().isBefore(referenceDate);
+        LocalDate searchStart = targetIsOverdue ? referenceDate : targetSession.scheduledDate();
+        LocalDate strictlyAfterDate = targetIsOverdue ? null : targetSession.scheduledDate();
+        int strictlyAfterSlotIndex = targetIsOverdue ? -1 : targetSession.slotIndex();
 
+        Set<DateSlotKey> allExistingOccupied = new HashSet<>();
+        allExistingOccupied.add(new DateSlotKey(closedSession.scheduledDate(), closedSession.slotIndex()));
+        for (ScheduledSession s : sameScheduleSessions) {
+            allExistingOccupied.add(new DateSlotKey(s.scheduledDate(), s.slotIndex()));
+        }
+
+        List<AvailableSlotTimeline.SlotOccurrence> freeSlots = collectNextFreeSlotsUpToEndDate(
+                schedule,
+                searchStart,
+                referenceDate,
+                strictlyAfterDate,
+                strictlyAfterSlotIndex,
+                allExistingOccupied,
+                1
+        );
+
+        if (freeSlots.isEmpty()) {
+            // No free model slot available up to schedule.endDate() -> behave as KEEP_AS_IS with noSlotAvailable = true
+            return new RescheduleOutcome(
+                    closedSession,
+                    immutableLogEntry,
+                    List.of(),
+                    List.of(),
+                    0,
+                    true
+            );
+        }
+
+        AvailableSlotTimeline.SlotOccurrence freeSlot = freeSlots.getFirst();
+        int targetRound = schedule.cycleRoundForDate(freeSlot.scheduledDate());
         int maxReabsorbedOrder = sameScheduleSessions.stream()
-                .filter(s -> s.cycleRound() == targetRound && s.reabsorbedOrder() != null)
+                .filter(s -> s.reabsorbedOrder() != null)
                 .mapToInt(ScheduledSession::reabsorbedOrder)
                 .max()
                 .orElse(0);
         int nextReabsorbedOrder = maxReabsorbedOrder + 1;
-
-        List<ScheduledSession> roundSessions = sameScheduleSessions.stream()
-                .filter(s -> s.cycleRound() == targetRound)
-                .toList();
-        ScheduledSession lastInRound = roundSessions.getLast();
-
-        // Case 1: Try to place in the first intermediate FREE slot strictly between targetSession (and >= referenceDate) and lastInRound
-        LocalDate intermediateStart = targetIsOverdue ? referenceDate : targetSession.scheduledDate();
-        if (!intermediateStart.isAfter(lastInRound.scheduledDate())) {
-            Set<DateSlotKey> allExistingOccupied = new HashSet<>();
-            for (ScheduledSession s : sameScheduleSessions) {
-                allExistingOccupied.add(new DateSlotKey(s.scheduledDate(), s.slotIndex()));
-            }
-
-            List<AvailableSlotTimeline.SlotOccurrence> intermediateCandidates =
-                    AvailableSlotTimeline.generate(schedule, intermediateStart, lastInRound.scheduledDate());
-
-            for (AvailableSlotTimeline.SlotOccurrence slot : intermediateCandidates) {
-                if (slot.scheduledDate().isBefore(referenceDate)) {
-                    continue;
-                }
-                if (!targetIsOverdue && !isStrictlyAfterSlot(
-                        slot.scheduledDate(), slot.slotIndex(),
-                        targetSession.scheduledDate(), targetSession.slotIndex()
-                )) {
-                    continue;
-                }
-                if (!isStrictlyBeforeSlot(
-                        slot.scheduledDate(), slot.slotIndex(),
-                        lastInRound.scheduledDate(), lastInRound.slotIndex()
-                )) {
-                    continue;
-                }
-                if (allExistingOccupied.contains(new DateSlotKey(slot.scheduledDate(), slot.slotIndex()))) {
-                    continue;
-                }
-
-                ScheduledSession reabsorbedSession = new ScheduledSession(
-                        UUID.randomUUID(),
-                        schedule.planId(),
-                        schedule.id(),
-                        targetSession.topicId(),
-                        slot.scheduledDate(),
-                        slot.slotIndex(),
-                        slot.plannedStartAt(),
-                        slot.plannedEndAt(),
-                        targetRound,
-                        targetSession.cyclePosition(),
-                        true,
-                        nextReabsorbedOrder,
-                        SessionStatus.PENDENTE,
-                        now,
-                        now
-                );
-                return new RescheduleOutcome(
-                        closedSession,
-                        immutableLogEntry,
-                        List.of(),
-                        List.of(reabsorbedSession)
-                );
-            }
-        }
-
-        // Case 2: No intermediate free slot -> append to the END of targetRound preserving all current-round sessions,
-        // and cleanly reproject ONLY future rounds (cycleRound > targetRound, PENDENTE, >= referenceDate).
-        List<ScheduledSession> futureRoundPending = sameScheduleSessions.stream()
-                .filter(s -> s.status() == SessionStatus.PENDENTE)
-                .filter(s -> s.cycleRound() > targetRound)
-                .filter(s -> !s.scheduledDate().isBefore(referenceDate))
-                .toList();
-
-        Set<UUID> removedIds = futureRoundPending.stream()
-                .map(ScheduledSession::id)
-                .collect(Collectors.toSet());
-
-        Set<DateSlotKey> preservedOccupied = new HashSet<>();
-        preservedOccupied.add(new DateSlotKey(closedSession.scheduledDate(), closedSession.slotIndex()));
-        for (ScheduledSession s : sameScheduleSessions) {
-            if (!s.id().equals(targetSession.id()) && !removedIds.contains(s.id())) {
-                preservedOccupied.add(new DateSlotKey(s.scheduledDate(), s.slotIndex()));
-            }
-        }
-
-        boolean lastInRoundBeforeRef = lastInRound.scheduledDate().isBefore(referenceDate);
-        LocalDate reabsorbSearchStart = lastInRoundBeforeRef ? referenceDate : lastInRound.scheduledDate();
-        LocalDate reabsorbAfterDate = lastInRoundBeforeRef ? null : lastInRound.scheduledDate();
-        int reabsorbAfterSlotIndex = lastInRoundBeforeRef ? -1 : lastInRound.slotIndex();
-
-        AvailableSlotTimeline.SlotOccurrence reabsorbSlot = collectNextFreeSlots(
-                schedule,
-                reabsorbSearchStart,
-                referenceDate,
-                reabsorbAfterDate,
-                reabsorbAfterSlotIndex,
-                preservedOccupied,
-                1
-        ).getFirst();
 
         ScheduledSession reabsorbedSession = new ScheduledSession(
                 UUID.randomUUID(),
                 schedule.planId(),
                 schedule.id(),
                 targetSession.topicId(),
-                reabsorbSlot.scheduledDate(),
-                reabsorbSlot.slotIndex(),
-                reabsorbSlot.plannedStartAt(),
-                reabsorbSlot.plannedEndAt(),
+                freeSlot.scheduledDate(),
+                freeSlot.slotIndex(),
+                freeSlot.plannedStartAt(),
+                freeSlot.plannedEndAt(),
                 targetRound,
                 targetSession.cyclePosition(),
                 true,
@@ -536,106 +445,26 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
                 now
         );
 
-        preservedOccupied.add(new DateSlotKey(reabsorbSlot.scheduledDate(), reabsorbSlot.slotIndex()));
-
-        List<ScheduledSession> created = new ArrayList<>();
-        created.add(reabsorbedSession);
-
-        if (!futureRoundPending.isEmpty()) {
-            List<CycleSlot> eligibleSlots = schedule.cycleSlots().stream()
-                    .sorted(Comparator.comparingInt(CycleSlot::slotOrder))
-                    .filter(slot -> {
-                        StudyTopic topic = topicById.get(slot.topicId());
-                        return topic != null && topic.isEligibleForCycleProjection();
-                    })
-                    .toList();
-
-            if (!eligibleSlots.isEmpty()) {
-                int currentRound = targetRound + 1;
-                int nextEligibleIndex = 0;
-
-                ScheduledSession lastPreservedFutureRegular = null;
-                for (ScheduledSession s : sameScheduleSessions) {
-                    if (!s.id().equals(targetSession.id())
-                            && !removedIds.contains(s.id())
-                            && s.cycleRound() > targetRound
-                            && !s.isReabsorbed()) {
-                        lastPreservedFutureRegular = s;
-                    }
-                }
-                if (lastPreservedFutureRegular != null) {
-                    int lastPos = lastPreservedFutureRegular.cyclePosition();
-                    int foundIndex = -1;
-                    for (int i = 0; i < eligibleSlots.size(); i++) {
-                        if (eligibleSlots.get(i).slotOrder() > lastPos) {
-                            foundIndex = i;
-                            break;
-                        }
-                    }
-                    if (foundIndex >= 0) {
-                        currentRound = lastPreservedFutureRegular.cycleRound();
-                        nextEligibleIndex = foundIndex;
-                    } else {
-                        currentRound = lastPreservedFutureRegular.cycleRound() + 1;
-                        nextEligibleIndex = 0;
-                    }
-                }
-
-                List<AvailableSlotTimeline.SlotOccurrence> futureSlots = collectNextFreeSlots(
-                        schedule,
-                        reabsorbSlot.scheduledDate(),
-                        referenceDate,
-                        reabsorbSlot.scheduledDate(),
-                        reabsorbSlot.slotIndex(),
-                        preservedOccupied,
-                        futureRoundPending.size()
-                );
-
-                for (AvailableSlotTimeline.SlotOccurrence slot : futureSlots) {
-                    CycleSlot cycleSlot = eligibleSlots.get(nextEligibleIndex);
-                    created.add(new ScheduledSession(
-                            UUID.randomUUID(),
-                            schedule.planId(),
-                            schedule.id(),
-                            cycleSlot.topicId(),
-                            slot.scheduledDate(),
-                            slot.slotIndex(),
-                            slot.plannedStartAt(),
-                            slot.plannedEndAt(),
-                            currentRound,
-                            cycleSlot.slotOrder(),
-                            false,
-                            null,
-                            SessionStatus.PENDENTE,
-                            now,
-                            now
-                    ));
-                    nextEligibleIndex++;
-                    if (nextEligibleIndex >= eligibleSlots.size()) {
-                        nextEligibleIndex = 0;
-                        currentRound++;
-                    }
-                }
-            }
-        }
-
-        List<UUID> sessionsToRemove = futureRoundPending.stream()
-                .map(ScheduledSession::id)
-                .toList();
-
-        return new RescheduleOutcome(closedSession, immutableLogEntry, sessionsToRemove, created);
+        return new RescheduleOutcome(
+                closedSession,
+                immutableLogEntry,
+                List.of(),
+                List.of(reabsorbedSession),
+                0,
+                false
+        );
     }
 
-    private List<AvailableSlotTimeline.SlotOccurrence> collectNextFreeSlots(
+    private List<AvailableSlotTimeline.SlotOccurrence> collectNextFreeSlotsUpToEndDate(
             CyclicSchedule schedule,
             LocalDate startDate,
             LocalDate minDate,
             LocalDate strictlyAfterDate,
             int strictlyAfterSlotIndex,
             Set<DateSlotKey> occupiedSlots,
-            int requiredCount
+            int maxCount
     ) {
-        if (requiredCount <= 0) {
+        if (maxCount <= 0) {
             return List.of();
         }
 
@@ -643,44 +472,34 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
         if (cursor.isBefore(schedule.startDate())) {
             cursor = schedule.startDate();
         }
-
-        int maxSearchDays = Math.max(366, requiredCount * 14);
-        int daysSearched = 0;
-        List<AvailableSlotTimeline.SlotOccurrence> collected = new ArrayList<>(requiredCount);
-
-        while (collected.size() < requiredCount && daysSearched <= maxSearchDays) {
-            LocalDate chunkEnd = cursor.plusDays(27);
-            List<AvailableSlotTimeline.SlotOccurrence> chunk =
-                    AvailableSlotTimeline.generate(schedule, cursor, chunkEnd);
-
-            for (AvailableSlotTimeline.SlotOccurrence slot : chunk) {
-                if (slot.scheduledDate().isBefore(minDate)) {
-                    continue;
-                }
-                if (strictlyAfterDate != null && !isStrictlyAfterSlot(
-                        slot.scheduledDate(), slot.slotIndex(),
-                        strictlyAfterDate, strictlyAfterSlotIndex
-                )) {
-                    continue;
-                }
-                if (occupiedSlots.contains(new DateSlotKey(slot.scheduledDate(), slot.slotIndex()))) {
-                    continue;
-                }
-                collected.add(slot);
-                if (collected.size() == requiredCount) {
-                    break;
-                }
-            }
-
-            cursor = chunkEnd.plusDays(1);
-            daysSearched += 28;
+        if (cursor.isAfter(schedule.endDate())) {
+            return List.of();
         }
 
-        if (collected.size() < requiredCount) {
-            throw new DomainValidationException(
-                    "schedule",
-                    "Não há dias disponíveis suficientes no cronograma para reagendar as sessões."
-            );
+        List<AvailableSlotTimeline.SlotOccurrence> candidates =
+                AvailableSlotTimeline.generate(schedule, cursor, schedule.endDate());
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+
+        List<AvailableSlotTimeline.SlotOccurrence> collected = new ArrayList<>(Math.min(maxCount, candidates.size()));
+        for (AvailableSlotTimeline.SlotOccurrence slot : candidates) {
+            if (slot.scheduledDate().isBefore(minDate)) {
+                continue;
+            }
+            if (strictlyAfterDate != null && !isStrictlyAfterSlot(
+                    slot.scheduledDate(), slot.slotIndex(),
+                    strictlyAfterDate, strictlyAfterSlotIndex
+            )) {
+                continue;
+            }
+            if (occupiedSlots.contains(new DateSlotKey(slot.scheduledDate(), slot.slotIndex()))) {
+                continue;
+            }
+            collected.add(slot);
+            if (collected.size() == maxCount) {
+                break;
+            }
         }
 
         return List.copyOf(collected);
@@ -714,21 +533,6 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
         return slotIndex > refSlotIndex;
     }
 
-    private static boolean isStrictlyBeforeSlot(
-            LocalDate date,
-            int slotIndex,
-            LocalDate refDate,
-            int refSlotIndex
-    ) {
-        if (date.isBefore(refDate)) {
-            return true;
-        }
-        if (date.isAfter(refDate)) {
-            return false;
-        }
-        return slotIndex < refSlotIndex;
-    }
-
     @Override
     public Map<UUID, List<UUID>> detectTimeConflicts(List<ScheduledSession> sessions) {
         if (sessions == null || sessions.size() < 2) {
@@ -749,12 +553,9 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
                 if (first.id().equals(second.id())) {
                     continue;
                 }
-                // Since sorted by plannedStartAt ASC, once second.start >= first.end,
-                // no subsequent session can overlap with first.
                 if (!second.plannedStartAt().isBefore(first.plannedEndAt())) {
                     break;
                 }
-                // Half-open interval overlap: first.start < second.end && second.start < first.end
                 if (first.plannedStartAt().isBefore(second.plannedEndAt())) {
                     conflicts.computeIfAbsent(first.id(), k -> new ArrayList<>()).add(second.id());
                     conflicts.computeIfAbsent(second.id(), k -> new ArrayList<>()).add(first.id());
@@ -776,4 +577,3 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
         return Map.copyOf(immutableResult);
     }
 }
-
