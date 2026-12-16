@@ -699,6 +699,11 @@ class PlanOriginDecouplingContractTest {
         public void deleteByScheduleId(UUID scheduleId) {
             store.values().removeIf(s -> s.scheduleId().equals(scheduleId));
         }
+
+        @Override
+        public void deleteById(UUID sessionId) {
+            store.remove(sessionId);
+        }
     }
 
     private static final class InMemoryExecutionLogRepository implements StudyExecutionLogRepositoryPort {
