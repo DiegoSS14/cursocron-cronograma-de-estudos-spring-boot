@@ -38,3 +38,14 @@ management:
 app:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+
+jpa:
+  show-sql: false # Evita duplicar saída direto no System.out; prefira o logger abaixo
+  properties:
+    hibernate:
+      format_sql: true # Formata o SQL em várias linhas para facilitar a leitura
+
+logging:
+  level:
+    org.hibernate.SQL: DEBUG # Exibe os comandos SQL executados
+    org.hibernate.orm.jdbc.bind: TRACE

@@ -80,7 +80,7 @@ public class StudyExecutionLogJpaEntity {
     private int questionsCorrect;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "reschedule_strategy", length = 24, updatable = false)
+    @Column(name = "reschedule_strategy", length = 40, updatable = false)
     private RescheduleStrategy rescheduleStrategy;
 
     @Enumerated(EnumType.STRING)

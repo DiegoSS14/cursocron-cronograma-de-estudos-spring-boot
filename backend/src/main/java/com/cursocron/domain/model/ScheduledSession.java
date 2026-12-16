@@ -160,5 +160,32 @@ public record ScheduledSession(
                 now
         );
     }
+
+    public ScheduledSession reopen(OffsetDateTime now) {
+        Objects.requireNonNull(now, "now must not be null");
+        if (!isTerminal()) {
+            throw new DomainValidationException(
+                    "status",
+                    "Apenas sessões encerradas (CONCLUIDO ou NAO_CONCLUIDO) podem ser reabertas."
+            );
+        }
+        return new ScheduledSession(
+                this.id,
+                this.planId,
+                this.scheduleId,
+                this.topicId,
+                this.scheduledDate,
+                this.slotIndex,
+                this.plannedStartAt,
+                this.plannedEndAt,
+                this.cycleRound,
+                this.cyclePosition,
+                this.isReabsorbed,
+                this.reabsorbedOrder,
+                SessionStatus.PENDENTE,
+                this.createdAt,
+                now
+        );
+    }
 }
 

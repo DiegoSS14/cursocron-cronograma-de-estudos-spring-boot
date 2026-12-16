@@ -791,6 +791,11 @@ class PlanOriginDecouplingContractTest {
         }
 
         @Override
+        public void deleteByScheduledSessionId(UUID scheduledSessionId) {
+            logs.removeIf(l -> scheduledSessionId.equals(l.scheduledSessionId()));
+        }
+
+        @Override
         public ExecutionLogPage findByPlanIdFiltered(
                 UUID planId,
                 UUID topicId,

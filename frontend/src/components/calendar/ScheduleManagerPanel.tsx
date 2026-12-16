@@ -70,6 +70,7 @@ interface ScheduleManagerPanelProps {
   ) => Promise<void>;
   onDeleteSchedule: (schedule: CyclicScheduleResponse) => Promise<void>;
   busyScheduleId: string | null;
+  externalCreateRequest?: { date: string; nonce: number } | null;
 }
 
 interface SelectableTopicOption {
@@ -197,6 +198,7 @@ export function ScheduleManagerPanel({
   onChangeStatus,
   onDeleteSchedule,
   busyScheduleId,
+  externalCreateRequest,
 }: ScheduleManagerPanelProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMode, setDialogMode] = useState<"create" | "edit">("create");
@@ -366,9 +368,16 @@ export function ScheduleManagerPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [dialogOpen, submitting]);
 
-  async function openCreateModal() {
+  useEffect(() => {
+    if (externalCreateRequest) {
+      void openCreateModal(externalCreateRequest.date);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalCreateRequest]);
+
+  async function openCreateModal(initialStartDate?: string) {
     const defaultPlan = activePlans[0] ?? plans[0];
-    const initialStart = getLocalReferenceDate();
+    const initialStart = initialStartDate || getLocalReferenceDate();
     setDialogMode("create");
     setEditingScheduleId(null);
     setName("");

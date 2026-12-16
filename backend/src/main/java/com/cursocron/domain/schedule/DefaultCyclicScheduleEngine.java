@@ -170,7 +170,9 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
             UUID targetSessionId,
             RescheduleStrategy strategy,
             LocalDate referenceDate,
-            OffsetDateTime now
+            OffsetDateTime now,
+            OffsetDateTime customPlannedStartAt,
+            OffsetDateTime customPlannedEndAt
     ) {
         if (schedule == null) {
             throw new DomainValidationException("schedule", "Cronograma cíclico é obrigatório para reagendamento.");
@@ -272,7 +274,76 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
                     referenceDate,
                     now
             );
+            case MOVE_NEXT_DAY_CUSTOM_TIME -> applyMoveNextDayCustomTime(
+                    schedule,
+                    sameScheduleSessions,
+                    targetSession,
+                    closedSession,
+                    immutableLogEntry,
+                    customPlannedStartAt,
+                    customPlannedEndAt,
+                    now
+            );
         };
+    }
+
+    private RescheduleOutcome applyMoveNextDayCustomTime(
+            CyclicSchedule schedule,
+            List<ScheduledSession> sameScheduleSessions,
+            ScheduledSession targetSession,
+            ScheduledSession closedSession,
+            StudyExecutionLog immutableLogEntry,
+            OffsetDateTime customPlannedStartAt,
+            OffsetDateTime customPlannedEndAt,
+            OffsetDateTime now
+    ) {
+        if (customPlannedStartAt == null || customPlannedEndAt == null) {
+            throw new DomainValidationException(
+                    "plannedStartAt",
+                    "Horário de início e fim são obrigatórios para reagendar no próximo dia."
+            );
+        }
+        if (!customPlannedEndAt.isAfter(customPlannedStartAt)) {
+            throw new DomainValidationException(
+                    "plannedEndAt",
+                    "O horário de fim deve ser posterior ao horário de início."
+            );
+        }
+
+        LocalDate targetDate = customPlannedStartAt.toLocalDate();
+        int nextSlotIndex = sameScheduleSessions.stream()
+                .filter(s -> s.scheduledDate().equals(targetDate))
+                .mapToInt(ScheduledSession::slotIndex)
+                .max()
+                .orElse(-1) + 1;
+
+        ScheduledSession newSession = new ScheduledSession(
+                UUID.randomUUID(),
+                schedule.planId(),
+                schedule.id(),
+                targetSession.topicId(),
+                targetDate,
+                nextSlotIndex,
+                customPlannedStartAt,
+                customPlannedEndAt,
+                targetSession.cycleRound(),
+                targetSession.cyclePosition(),
+                false,
+                null,
+                SessionStatus.PENDENTE,
+                now,
+                now
+        );
+
+        return new RescheduleOutcome(
+                closedSession,
+                immutableLogEntry,
+                List.of(),
+                List.of(newSession),
+                0,
+                false,
+                null
+        );
     }
 
     private RescheduleOutcome applyPushQueue(
@@ -322,26 +393,47 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
         }
 
         LocalDate searchStart = targetIsOverdue ? referenceDate : targetSession.scheduledDate();
-        LocalDate strictlyAfterDate = targetIsOverdue ? null : targetSession.scheduledDate();
-        int strictlyAfterSlotIndex = targetIsOverdue ? -1 : targetSession.slotIndex();
+        LocalDate maxSearchEnd = schedule.endDate().plusDays(365);
+        List<AvailableSlotTimeline.SlotOccurrence> allCandidates =
+                AvailableSlotTimeline.generateUnclamped(schedule, searchStart, maxSearchEnd);
 
-        List<AvailableSlotTimeline.SlotOccurrence> freeSlots = collectNextFreeSlotsUpToEndDate(
-                schedule,
-                searchStart,
-                referenceDate,
-                strictlyAfterDate,
-                strictlyAfterSlotIndex,
-                occupiedSlots,
-                itemsToPlace.size()
-        );
+        List<AvailableSlotTimeline.SlotOccurrence> chosenSlots = new ArrayList<>(itemsToPlace.size());
+        Set<DateSlotKey> usedSlots = new HashSet<>(occupiedSlots);
 
-        int placedCount = Math.min(itemsToPlace.size(), freeSlots.size());
+        for (ScheduledSession source : itemsToPlace) {
+            boolean sourceOverdue = source.scheduledDate().isBefore(referenceDate);
+            AvailableSlotTimeline.SlotOccurrence chosen = null;
+            for (AvailableSlotTimeline.SlotOccurrence candidate : allCandidates) {
+                if (candidate.scheduledDate().isBefore(referenceDate)) {
+                    continue;
+                }
+                if (!sourceOverdue && !isStrictlyAfterSlot(
+                        candidate.scheduledDate(), candidate.slotIndex(),
+                        source.scheduledDate(), source.slotIndex()
+                )) {
+                    continue;
+                }
+                DateSlotKey key = new DateSlotKey(candidate.scheduledDate(), candidate.slotIndex());
+                if (usedSlots.contains(key)) {
+                    continue;
+                }
+                chosen = candidate;
+                usedSlots.add(key);
+                break;
+            }
+            if (chosen == null) {
+                break;
+            }
+            chosenSlots.add(chosen);
+        }
+
+        int placedCount = chosenSlots.size();
         int unplacedCount = itemsToPlace.size() - placedCount;
 
         List<ScheduledSession> created = new ArrayList<>(placedCount);
         for (int i = 0; i < placedCount; i++) {
             ScheduledSession source = itemsToPlace.get(i);
-            AvailableSlotTimeline.SlotOccurrence slot = freeSlots.get(i);
+            AvailableSlotTimeline.SlotOccurrence slot = chosenSlots.get(i);
             created.add(new ScheduledSession(
                     UUID.randomUUID(),
                     schedule.planId(),
@@ -361,13 +453,22 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
             ));
         }
 
+        LocalDate updatedEndDate = null;
+        if (placedCount > 0) {
+            LocalDate lastPlacedDate = chosenSlots.get(placedCount - 1).scheduledDate();
+            if (lastPlacedDate.isAfter(schedule.endDate())) {
+                updatedEndDate = lastPlacedDate;
+            }
+        }
+
         return new RescheduleOutcome(
                 closedSession,
                 immutableLogEntry,
                 sessionsToRemove,
                 created,
                 unplacedCount,
-                false
+                false,
+                updatedEndDate
         );
     }
 

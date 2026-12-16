@@ -17,7 +17,10 @@ export type SessionStatus = "PENDENTE" | "CONCLUIDO" | "NAO_CONCLUIDO";
 export type ExecutionSource = "SCHEDULED_SESSION" | "PUNCTUAL_STUDY";
 export type ExecutionOutcome = "CONCLUIDO" | "NAO_CONCLUIDO";
 export type RescheduleStrategy =
-  "PUSH_QUEUE" | "REABSORB_CIRCULAR" | "KEEP_AS_IS";
+  | "PUSH_QUEUE"
+  | "REABSORB_CIRCULAR"
+  | "KEEP_AS_IS"
+  | "MOVE_NEXT_DAY_CUSTOM_TIME";
 export type KpiScope = "PRINCIPAL" | "CONSOLIDADO";
 
 export interface FieldErrorItem {
@@ -257,6 +260,20 @@ export interface CheckInResultResponse {
 export interface MissSessionRequest {
   strategy: RescheduleStrategy;
   referenceDate?: string;
+  plannedStartAt?: string;
+  plannedEndAt?: string;
+}
+
+export interface UpdateSessionTimeRequest {
+  plannedStartAt: string;
+  plannedEndAt: string;
+}
+
+export interface CreateSessionRequest {
+  scheduleId: string;
+  topicId: string;
+  plannedStartAt: string;
+  plannedEndAt: string;
 }
 
 export interface MissSessionResultResponse {
@@ -266,6 +283,17 @@ export interface MissSessionResultResponse {
   rescheduledSessions: ScheduledSessionResponse[];
   unplacedCount: number;
   noSlotAvailable: boolean;
+}
+
+export interface ReopenSessionRequest {
+  referenceDate?: string;
+}
+
+export interface ReopenSessionResultResponse {
+  session: ScheduledSessionResponse;
+  updatedTopic: StudyTopicResponse;
+  principalKpis: PlanKpisResponse;
+  consolidatedKpis: PlanKpisResponse;
 }
 
 export interface ExecutionLogResponse {

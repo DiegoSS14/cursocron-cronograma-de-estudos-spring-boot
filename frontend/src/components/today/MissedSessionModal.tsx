@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import { listSessions } from "@/lib/api/sessions";
 import type {
   RescheduleStrategy,
   ScheduledSessionResponse,
@@ -30,7 +31,11 @@ export interface MissedSessionModalProps {
   serverError: string | null;
   limitNotice?: MissedSessionLimitNotice | null;
   onClose: () => void;
-  onConfirm: (sessionId: string, strategy: RescheduleStrategy) => Promise<void>;
+  onConfirm: (
+    sessionId: string,
+    strategy: RescheduleStrategy,
+    customPeriod?: { plannedStartAt: string; plannedEndAt: string }
+  ) => Promise<void>;
 }
 
 interface StrategyOption {
@@ -42,6 +47,13 @@ interface StrategyOption {
 }
 
 const STRATEGY_OPTIONS: StrategyOption[] = [
+  {
+    value: "MOVE_NEXT_DAY_CUSTOM_TIME",
+    title: "Jogar para o próximo dia (horário personalizado)",
+    description:
+      "Move apenas esta sessão para o próximo dia no horário que você escolher, sem alterar os outros dias.",
+    icon: CalendarClock,
+  },
   {
     value: "PUSH_QUEUE",
     title: "Empurrar fila (+1 dia)",
@@ -79,13 +91,52 @@ export function MissedSessionModal({
   const [selectedStrategy, setSelectedStrategy] =
     useState<RescheduleStrategy | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [customStartTime, setCustomStartTime] = useState("19:00");
+  const [customEndTime, setCustomEndTime] = useState("20:00");
+  const [nextDaySessions, setNextDaySessions] = useState<
+    ScheduledSessionResponse[]
+  >([]);
+
+  const nextDateStr = (() => {
+    if (!session) return "";
+    const [y, m, d] = session.scheduledDate.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + 1));
+    return dt.toISOString().slice(0, 10);
+  })();
 
   useEffect(() => {
-    if (open) {
+    if (open && session) {
       setSelectedStrategy(null);
       setValidationError(null);
+      setCustomStartTime(session.plannedStartAt.slice(11, 16) || "19:00");
+      setCustomEndTime(session.plannedEndAt.slice(11, 16) || "20:00");
+      setNextDaySessions([]);
     }
-  }, [open, session?.id]);
+  }, [open, session]);
+
+  useEffect(() => {
+    if (
+      !open ||
+      !session ||
+      selectedStrategy !== "MOVE_NEXT_DAY_CUSTOM_TIME" ||
+      !nextDateStr
+    ) {
+      return;
+    }
+    let cancelled = false;
+    listSessions({ from: nextDateStr, to: nextDateStr })
+      .then((items) => {
+        if (!cancelled) {
+          setNextDaySessions(items.filter((s) => s.status === "PENDENTE"));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setNextDaySessions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, session, selectedStrategy, nextDateStr]);
 
   useEffect(() => {
     if (!open) return;
@@ -117,18 +168,34 @@ export function MissedSessionModal({
     e.preventDefault();
     if (!session) return;
 
+    const offsetMatch = session.plannedStartAt.match(/([+-]\d{2}:\d{2}|Z)$/);
+    const offset = offsetMatch ? offsetMatch[1] : "-03:00";
+
+    const customPeriod =
+      selectedStrategy === "MOVE_NEXT_DAY_CUSTOM_TIME"
+        ? {
+            plannedStartAt: `${nextDateStr}T${customStartTime}:00${offset}`,
+            plannedEndAt: `${nextDateStr}T${customEndTime}:00${offset}`,
+          }
+        : undefined;
+
     const parsed = missSessionRequestSchema.safeParse({
       strategy: selectedStrategy,
+      ...(customPeriod ?? {}),
     });
     if (!parsed.success) {
       setValidationError(
         parsed.error.issues[0]?.message ??
-          "Selecione uma das 3 estratégias antes de confirmar."
+          "Selecione uma estratégia antes de confirmar."
       );
       return;
     }
 
-    await onConfirm(session.id, parsed.data.strategy);
+    if (customPeriod) {
+      await onConfirm(session.id, parsed.data.strategy, customPeriod);
+    } else {
+      await onConfirm(session.id, parsed.data.strategy);
+    }
   }
 
   return (
@@ -252,6 +319,65 @@ export function MissedSessionModal({
               );
             })}
           </fieldset>
+
+          {/* Custom Time Picker & Non-blocking Conflict Warning for MOVE_NEXT_DAY_CUSTOM_TIME */}
+          {selectedStrategy === "MOVE_NEXT_DAY_CUSTOM_TIME" ? (
+            <div className="rounded-lg border border-outline bg-surface-subtle p-3.5 space-y-3">
+              <div className="text-xs font-medium text-on-surface">
+                Horário para {formatDatePtBr(nextDateStr)}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs text-on-surface-subtle">
+                  Início
+                  <input
+                    type="time"
+                    value={customStartTime}
+                    onChange={(e) => setCustomStartTime(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-outline bg-surface px-2.5 py-1.5 text-sm text-on-surface"
+                  />
+                </label>
+                <label className="block text-xs text-on-surface-subtle">
+                  Fim
+                  <input
+                    type="time"
+                    value={customEndTime}
+                    onChange={(e) => setCustomEndTime(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-outline bg-surface px-2.5 py-1.5 text-sm text-on-surface"
+                  />
+                </label>
+              </div>
+              {(() => {
+                const conflicts = nextDaySessions.filter((s) => {
+                  const sStart = s.plannedStartAt.slice(11, 16);
+                  const sEnd = s.plannedEndAt.slice(11, 16);
+                  return customStartTime < sEnd && customEndTime > sStart;
+                });
+                if (conflicts.length === 0) return null;
+                return (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning-container px-3 py-2 text-xs text-warning-on-container"
+                  >
+                    <AlertTriangle
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <span className="font-medium">
+                        Aviso de conflito (não bloqueante):
+                      </span>{" "}
+                      {conflicts
+                        .map(
+                          (c) =>
+                            `${c.plannedStartAt.slice(11, 16)}–${c.plannedEndAt.slice(11, 16)} (${c.subject} — ${c.topicTitle})`
+                        )
+                        .join("; ")}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : null}
 
           {/* Historical Immutability Guarantee Banner */}
           <div className="rounded-lg border border-outline bg-surface-subtle px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-on-surface-subtle">

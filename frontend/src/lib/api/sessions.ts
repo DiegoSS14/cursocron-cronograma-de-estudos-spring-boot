@@ -2,10 +2,14 @@ import { apiRequest } from "./client";
 import type {
   CheckInResultResponse,
   CompleteSessionRequest,
+  CreateSessionRequest,
   MissSessionRequest,
   MissSessionResultResponse,
+  ReopenSessionRequest,
+  ReopenSessionResultResponse,
   ScheduledSessionResponse,
   UpdateSessionPeriodRequest,
+  UpdateSessionTimeRequest,
 } from "./types";
 
 export interface ListSessionsParams {
@@ -40,6 +44,16 @@ export function updateSessionPeriod(
   });
 }
 
+export function updateSessionTime(
+  sessionId: string,
+  payload: UpdateSessionTimeRequest
+): Promise<ScheduledSessionResponse> {
+  return apiRequest<ScheduledSessionResponse>(`/sessions/${sessionId}/time`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
 export function completeSession(
   sessionId: string,
   payload: CompleteSessionRequest
@@ -55,6 +69,34 @@ export function missSession(
   payload: MissSessionRequest
 ): Promise<MissSessionResultResponse> {
   return apiRequest<MissSessionResultResponse>(`/sessions/${sessionId}/miss`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function reopenSession(
+  sessionId: string,
+  payload?: ReopenSessionRequest
+): Promise<ReopenSessionResultResponse> {
+  return apiRequest<ReopenSessionResultResponse>(
+    `/sessions/${sessionId}/reopen`,
+    {
+      method: "POST",
+      body: payload ?? {},
+    }
+  );
+}
+
+export function deleteSession(sessionId: string): Promise<void> {
+  return apiRequest<void>(`/sessions/${sessionId}`, {
+    method: "DELETE",
+  });
+}
+
+export function createSession(
+  payload: CreateSessionRequest
+): Promise<ScheduledSessionResponse> {
+  return apiRequest<ScheduledSessionResponse>("/sessions", {
     method: "POST",
     body: payload,
   });

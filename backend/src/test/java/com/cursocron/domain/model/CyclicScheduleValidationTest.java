@@ -340,6 +340,7 @@ class CyclicScheduleValidationTest {
             @Override public boolean existsByTopicId(UUID id) { return false; }
             @Override public boolean existsByScheduleId(UUID id) { return false; }
             @Override public boolean existsByScheduledSessionId(UUID id) { return false; }
+            @Override public void deleteByScheduledSessionId(UUID id) {}
             @Override public ExecutionLogPage findByPlanIdFiltered(UUID p, UUID t, UUID s, ExecutionOutcome o, int pg, int sz) {
                 return new ExecutionLogPage(List.of(), 0, sz, 0, 0);
             }
