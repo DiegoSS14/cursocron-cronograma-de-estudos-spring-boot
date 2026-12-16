@@ -79,6 +79,13 @@ public class SessionExecutionService {
             boolean noSlotAvailable
     ) {}
 
+    public record ReopenSessionResultView(
+            ScheduledSessionView session,
+            TopicWithMetricsView updatedTopic,
+            ParetoKpiSnapshot principalKpis,
+            ParetoKpiSnapshot consolidatedKpis
+    ) {}
+
     private final ScheduledSessionRepositoryPort sessionRepository;
     private final CyclicScheduleRepositoryPort scheduleRepository;
     private final StudyTopicRepositoryPort topicRepository;
@@ -327,6 +334,128 @@ public class SessionExecutionService {
         ScheduledSession saved = sessionRepository.save(updated);
 
         return scheduleManagementService.enrichSessionsWithConflicts(List.of(saved)).get(0);
+    }
+
+    @Transactional
+    public ReopenSessionResultView reopenSession(UUID sessionId, LocalDate referenceDate) {
+        ScheduledSession existingSession = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Sessão agendada não encontrada: " + sessionId));
+
+        if (!existingSession.isTerminal()) {
+            throw new DomainValidationException(
+                    "status",
+                    "Apenas sessões encerradas (CONCLUIDO ou NAO_CONCLUIDO) podem ser reabertas."
+            );
+        }
+
+        CyclicSchedule schedule = scheduleRepository.findById(existingSession.scheduleId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Cronograma cíclico da sessão não encontrado: " + existingSession.scheduleId()
+                ));
+
+        LocalDate effectiveReferenceDate = referenceDate != null
+                ? referenceDate
+                : LocalDate.now(clock.withZone(schedule.timezone()));
+
+        if (existingSession.scheduledDate().isAfter(effectiveReferenceDate)) {
+            throw new HistoricalDataProtectedException(
+                    "Sessões futuras não podem ter o status alterado."
+            );
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        ScheduledSession reopened = existingSession.reopen(now);
+        ScheduledSession saved = sessionRepository.save(reopened);
+
+        // Remove execution log linked to this session so topic metrics & KPIs are recalculated cleanly
+        executionLogRepository.deleteByScheduledSessionId(sessionId);
+
+        StudyTopic topic = topicRepository.findById(saved.topicId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Tópico da sessão não encontrado: " + saved.topicId()
+                ));
+
+        TopicQuestionAggregate topicAggregate = executionLogRepository.aggregateByTopicId(topic.id());
+        int topicDone = topicAggregate.questionsDone();
+        int topicCorrect = topicAggregate.questionsCorrect();
+        TopicWithMetricsView updatedTopicView = new TopicWithMetricsView(
+                topic,
+                topicDone,
+                topicCorrect,
+                planKpiQueryService.calculateTopicAccuracy(topicDone, topicCorrect),
+                topicDone > 0,
+                topicAggregate.hasExecutionHistory()
+        );
+
+        ParetoKpiSnapshot principalKpis =
+                planKpiQueryService.calculatePlanKpis(saved.planId(), KpiScope.PRINCIPAL);
+        ParetoKpiSnapshot consolidatedKpis =
+                planKpiQueryService.calculatePlanKpis(saved.planId(), KpiScope.CONSOLIDADO);
+
+        ScheduledSessionView sessionView =
+                scheduleManagementService.enrichSessionsWithConflicts(List.of(saved)).get(0);
+
+        return new ReopenSessionResultView(sessionView, updatedTopicView, principalKpis, consolidatedKpis);
+    }
+
+    @Transactional
+    public ScheduledSessionView createSession(
+            UUID scheduleId,
+            UUID topicId,
+            OffsetDateTime plannedStartAt,
+            OffsetDateTime plannedEndAt
+    ) {
+        if (plannedStartAt == null || plannedEndAt == null) {
+            throw new DomainValidationException(
+                    "plannedStartAt",
+                    "Horário de início e fim são obrigatórios."
+            );
+        }
+        if (!plannedEndAt.isAfter(plannedStartAt)) {
+            throw new DomainValidationException(
+                    "plannedEndAt",
+                    "O horário de fim deve ser posterior ao horário de início."
+            );
+        }
+
+        CyclicSchedule schedule = scheduleRepository.findById(scheduleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Cronograma cíclico não encontrado: " + scheduleId));
+        StudyTopic topic = topicRepository.findById(topicId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tópico não encontrado: " + topicId));
+
+        LocalDate scheduledDate = plannedStartAt.toLocalDate();
+        int nextSlotIndex = (int) sessionRepository.findByScheduleId(scheduleId).stream()
+                .filter(s -> s.scheduledDate().equals(scheduledDate))
+                .count();
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        ScheduledSession newSession = new ScheduledSession(
+                UUID.randomUUID(),
+                schedule.planId(),
+                schedule.id(),
+                topic.id(),
+                scheduledDate,
+                nextSlotIndex,
+                plannedStartAt,
+                plannedEndAt,
+                1,
+                0,
+                false,
+                null,
+                SessionStatus.PENDENTE,
+                now,
+                now
+        );
+        ScheduledSession saved = sessionRepository.save(newSession);
+        return scheduleManagementService.enrichSessionsWithConflicts(List.of(saved)).get(0);
+    }
+
+    @Transactional
+    public void deleteSession(UUID sessionId) {
+        sessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Sessão agendada não encontrada: " + sessionId));
+        executionLogRepository.deleteByScheduledSessionId(sessionId);
+        sessionRepository.deleteById(sessionId);
     }
 
     @Transactional

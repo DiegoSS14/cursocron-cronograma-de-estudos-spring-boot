@@ -8,7 +8,10 @@ import {
   ChevronRight,
   Clock,
   Pencil,
+  Plus,
   Repeat,
+  RotateCcw,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import type {
@@ -39,6 +42,9 @@ interface CalendarAgendaViewProps {
   loading: boolean;
   onEditSessionPeriod: (session: ScheduledSessionResponse) => void;
   onMissSession?: (session: ScheduledSessionResponse) => void;
+  onReopenSession?: (session: ScheduledSessionResponse) => void;
+  onDeleteSession?: (session: ScheduledSessionResponse) => void;
+  onAddForDate?: (date: string) => void;
 }
 
 const WEEKDAY_HEADERS = ["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"];
@@ -153,6 +159,9 @@ export function CalendarAgendaView({
   loading,
   onEditSessionPeriod,
   onMissSession,
+  onReopenSession,
+  onDeleteSession,
+  onAddForDate,
 }: CalendarAgendaViewProps) {
   const todayIso = getLocalReferenceDate();
 
@@ -203,6 +212,8 @@ export function CalendarAgendaView({
     const scheduleDot =
       scheduleColorMap.get(session.scheduleId) ?? "bg-primary";
     const isPrincipal = session.block === "PRINCIPAL";
+    const canReopen =
+      session.status !== "PENDENTE" && session.scheduledDate <= todayIso;
 
     return (
       <article
@@ -232,7 +243,7 @@ export function CalendarAgendaView({
             </span>
           </div>
 
-          {session.status === "PENDENTE" && (
+          {session.status === "PENDENTE" ? (
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -250,6 +261,42 @@ export function CalendarAgendaView({
                 >
                   <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Não concluído</span>
+                </button>
+              ) : null}
+              {onDeleteSession ? (
+                <button
+                  type="button"
+                  onClick={() => onDeleteSession(session)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-error-container/40 hover:text-error"
+                  title="Excluir slot"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Excluir</span>
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canReopen && onReopenSession ? (
+                <button
+                  type="button"
+                  onClick={() => onReopenSession(session)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface-subtle hover:text-on-surface"
+                  title="Voltar sessão para pendente"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Desfazer</span>
+                </button>
+              ) : null}
+              {onDeleteSession ? (
+                <button
+                  type="button"
+                  onClick={() => onDeleteSession(session)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-error-container/40 hover:text-error"
+                  title="Excluir slot"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Excluir</span>
                 </button>
               ) : null}
             </div>
@@ -586,9 +633,22 @@ export function CalendarAgendaView({
                   Eventos em {formatDatePtBr(selectedDate)}
                 </h3>
               </div>
-              <span className="font-mono text-xs text-muted tabular-nums">
-                {selectedDaySessions.length} sessão(ões)
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs text-muted tabular-nums">
+                  {selectedDaySessions.length} sessão(ões)
+                </span>
+                {onAddForDate ? (
+                  <button
+                    type="button"
+                    onClick={() => onAddForDate(selectedDate)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2.5 py-1 text-xs font-medium text-on-surface transition-colors hover:bg-surface-subtle"
+                    title="Criar ou adicionar cronograma a partir desta data"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Adicionar</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             {loading ? (
@@ -673,9 +733,22 @@ export function CalendarAgendaView({
             <h3 className="text-base font-semibold text-on-surface">
               Agenda de {formatDatePtBr(selectedDate)}
             </h3>
-            <span className="font-mono text-xs text-muted tabular-nums">
-              {selectedDaySessions.length} sessão(ões)
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs text-muted tabular-nums">
+                {selectedDaySessions.length} sessão(ões)
+              </span>
+              {onAddForDate ? (
+                <button
+                  type="button"
+                  onClick={() => onAddForDate(selectedDate)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-outline bg-surface px-2.5 py-1 text-xs font-medium text-on-surface transition-colors hover:bg-surface-subtle"
+                  title="Criar ou adicionar cronograma a partir desta data"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Adicionar</span>
+                </button>
+              ) : null}
+            </div>
           </div>
 
           {loading ? (

@@ -55,6 +55,8 @@ public interface StudyExecutionLogRepositoryPort {
 
     boolean existsByScheduledSessionId(UUID scheduledSessionId);
 
+    void deleteByScheduledSessionId(UUID scheduledSessionId);
+
     ExecutionLogPage findByPlanIdFiltered(
             UUID planId,
             UUID topicId,

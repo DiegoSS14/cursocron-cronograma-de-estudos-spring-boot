@@ -269,6 +269,13 @@ export interface UpdateSessionTimeRequest {
   plannedEndAt: string;
 }
 
+export interface CreateSessionRequest {
+  scheduleId: string;
+  topicId: string;
+  plannedStartAt: string;
+  plannedEndAt: string;
+}
+
 export interface MissSessionResultResponse {
   executionLog: ExecutionLogResponse;
   strategyApplied: RescheduleStrategy;
@@ -276,6 +283,17 @@ export interface MissSessionResultResponse {
   rescheduledSessions: ScheduledSessionResponse[];
   unplacedCount: number;
   noSlotAvailable: boolean;
+}
+
+export interface ReopenSessionRequest {
+  referenceDate?: string;
+}
+
+export interface ReopenSessionResultResponse {
+  session: ScheduledSessionResponse;
+  updatedTopic: StudyTopicResponse;
+  principalKpis: PlanKpisResponse;
+  consolidatedKpis: PlanKpisResponse;
 }
 
 export interface ExecutionLogResponse {

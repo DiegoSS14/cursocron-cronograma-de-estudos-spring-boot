@@ -2,6 +2,7 @@ package com.cursocron.infrastructure.persistence.repository;
 
 import com.cursocron.infrastructure.persistence.entity.StudyExecutionLogJpaEntity;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
@@ -92,5 +93,9 @@ public interface StudyExecutionLogSpringDataRepository extends Repository<StudyE
     boolean existsByScheduleId(UUID scheduleId);
 
     boolean existsByScheduledSessionId(UUID scheduledSessionId);
+
+    @Modifying
+    @Query("DELETE FROM StudyExecutionLogJpaEntity l WHERE l.scheduledSessionId = :scheduledSessionId")
+    void deleteByScheduledSessionId(@Param("scheduledSessionId") UUID scheduledSessionId);
 }
 

@@ -13,8 +13,11 @@ import {
   updateScheduleStatus,
 } from "@/lib/api/schedules";
 import {
+  createSession,
+  deleteSession,
   listSessions,
   missSession,
+  reopenSession,
   updateSessionPeriod,
   updateSessionTime,
 } from "@/lib/api/sessions";
@@ -30,6 +33,7 @@ import type {
 } from "@/lib/api/types";
 import { getLocalReferenceDate } from "@/lib/date/formatters";
 import { ScheduleManagerPanel } from "@/components/calendar/ScheduleManagerPanel";
+import { AddSessionSlotDialog } from "@/components/calendar/AddSessionSlotDialog";
 import {
   CalendarAgendaView,
   type CalendarViewMode,
@@ -127,6 +131,9 @@ export default function CalendarPage() {
   const [sessions, setSessions] = useState<ScheduledSessionResponse[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(true);
   const [busyScheduleId, setBusyScheduleId] = useState<string | null>(null);
+  const [addSlotDate, setAddSlotDate] = useState<string | null>(null);
+  const [addSlotSubmitting, setAddSlotSubmitting] = useState(false);
+  const [addSlotError, setAddSlotError] = useState<string | null>(null);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [conflictAlert, setConflictAlert] =
     useState<ScheduleConflictState | null>(null);
@@ -543,9 +550,75 @@ export default function CalendarPage() {
               setFeedbackNotice(null);
               setSessionToMiss(session);
             }}
+            onReopenSession={async (session) => {
+              setFeedbackNotice(null);
+              try {
+                const result = await reopenSession(session.id);
+                setSessions((prev) =>
+                  prev.map((s) => (s.id === session.id ? result.session : s))
+                );
+                setFeedbackNotice("Status da sessão revertido para pendente.");
+              } catch (err) {
+                setFeedbackNotice(
+                  err instanceof Error
+                    ? err.message
+                    : "Não foi possível desfazer o status da sessão."
+                );
+              }
+            }}
+            onDeleteSession={async (session) => {
+              setFeedbackNotice(null);
+              try {
+                await deleteSession(session.id);
+                setSessions((prev) => prev.filter((s) => s.id !== session.id));
+                setFeedbackNotice("Slot excluído.");
+              } catch (err) {
+                setFeedbackNotice(
+                  err instanceof Error
+                    ? err.message
+                    : "Não foi possível excluir o slot."
+                );
+              }
+            }}
+            onAddForDate={(date) => {
+              setAddSlotError(null);
+              setAddSlotDate(date);
+            }}
           />
         </div>
       </div>
+
+      <AddSessionSlotDialog
+        open={addSlotDate !== null}
+        selectedDate={addSlotDate}
+        schedules={schedules}
+        planDetailsById={planDetailsById}
+        onEnsurePlanDetail={ensurePlanDetail}
+        submitting={addSlotSubmitting}
+        serverError={addSlotError}
+        onClose={() => {
+          setAddSlotDate(null);
+          setAddSlotError(null);
+        }}
+        onSubmit={async (payload) => {
+          setAddSlotSubmitting(true);
+          setAddSlotError(null);
+          try {
+            const created = await createSession(payload);
+            setSessions((prev) => [...prev, created]);
+            setAddSlotDate(null);
+            setFeedbackNotice("Slot adicionado.");
+          } catch (err) {
+            setAddSlotError(
+              err instanceof Error
+                ? err.message
+                : "Não foi possível adicionar o slot."
+            );
+          } finally {
+            setAddSlotSubmitting(false);
+          }
+        }}
+      />
 
       <EditSessionPeriodDialog
         open={editingSession !== null}

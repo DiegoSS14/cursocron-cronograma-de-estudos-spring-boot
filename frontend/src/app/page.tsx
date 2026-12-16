@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { recordPunctualCheckIn } from "@/lib/api/history";
 import { getPlanDetail, listPlans } from "@/lib/api/plans";
-import { completeSession, missSession } from "@/lib/api/sessions";
+import { completeSession, deleteSession, missSession, reopenSession } from "@/lib/api/sessions";
 import { getTodayDashboard } from "@/lib/api/today";
 import type {
   CompleteSessionRequest,
@@ -162,6 +162,66 @@ export default function TodayPage() {
     setCheckInError(null);
     setActionHint(null);
     setSessionToComplete(session);
+  }
+
+  async function handleReopenSession(session: ScheduledSessionResponse) {
+    setActionHint(null);
+    try {
+      const result = await reopenSession(session.id, {
+        referenceDate: dashboard?.referenceDate,
+      });
+
+      setDashboard((prev) => {
+        if (!prev) return prev;
+        const updatedKpis =
+          prev.activePlan && prev.activePlan.id === result.principalKpis.planId
+            ? scope === "CONSOLIDADO"
+              ? result.consolidatedKpis
+              : result.principalKpis
+            : prev.kpis;
+
+        return {
+          ...prev,
+          kpis: updatedKpis,
+          todaySessions: prev.todaySessions.map((s) =>
+            s.id === session.id ? result.session : s
+          ),
+        };
+      });
+      setActionHint("Status da sessão revertido para pendente.");
+      void loadDashboard({ scope });
+    } catch (err) {
+      setActionHint(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível desfazer o status da sessão."
+      );
+    }
+  }
+
+  async function handleDeleteSession(session: ScheduledSessionResponse) {
+    setActionHint(null);
+    try {
+      await deleteSession(session.id);
+      setDashboard((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          todaySessions: prev.todaySessions.filter((s) => s.id !== session.id),
+          overdueSessions: prev.overdueSessions.filter(
+            (s) => s.id !== session.id
+          ),
+        };
+      });
+      setActionHint("Slot excluído.");
+      void loadDashboard({ scope });
+    } catch (err) {
+      setActionHint(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível excluir o slot."
+      );
+    }
   }
 
   function handleCloseCheckIn() {
@@ -573,6 +633,8 @@ export default function TodayPage() {
                     isHero={session.id === firstPendingTodayId}
                     onCompleteClick={handleRequestCompleteSession}
                     onMissClick={handleRequestMissSession}
+                    onReopenClick={handleReopenSession}
+                    onDeleteClick={handleDeleteSession}
                   />
                 ))}
               </div>

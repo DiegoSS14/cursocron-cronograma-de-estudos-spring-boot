@@ -6,12 +6,17 @@ import com.cursocron.application.usecase.SessionExecutionService.CompleteSession
 import com.cursocron.application.usecase.SessionExecutionService.MissSessionCommand;
 import com.cursocron.interfaces.rest.dto.CheckInResultResponse;
 import com.cursocron.interfaces.rest.dto.CompleteSessionRequest;
+import com.cursocron.interfaces.rest.dto.CreateSessionRequest;
 import com.cursocron.interfaces.rest.dto.MissSessionRequest;
 import com.cursocron.interfaces.rest.dto.MissSessionResultResponse;
+import com.cursocron.interfaces.rest.dto.ReopenSessionRequest;
+import com.cursocron.interfaces.rest.dto.ReopenSessionResultResponse;
 import com.cursocron.interfaces.rest.dto.ScheduledSessionResponse;
 import com.cursocron.interfaces.rest.dto.UpdateSessionPeriodRequest;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -101,6 +106,33 @@ public class SessionController {
         return ScheduledSessionResponse.from(
                 sessionExecutionService.updateSessionTime(sessionId, req.plannedStartAt(), req.plannedEndAt())
         );
+    }
+
+    @PostMapping("/{sessionId}/reopen")
+    public ReopenSessionResultResponse reopenSession(
+            @PathVariable UUID sessionId,
+            @RequestBody(required = false) ReopenSessionRequest req
+    ) {
+        LocalDate referenceDate = req != null ? req.referenceDate() : null;
+        return ReopenSessionResultResponse.from(sessionExecutionService.reopenSession(sessionId, referenceDate));
+    }
+
+    @PostMapping
+    public ScheduledSessionResponse createSession(@Valid @RequestBody CreateSessionRequest req) {
+        return ScheduledSessionResponse.from(
+                sessionExecutionService.createSession(
+                        req.scheduleId(),
+                        req.topicId(),
+                        req.plannedStartAt(),
+                        req.plannedEndAt()
+                )
+        );
+    }
+
+    @DeleteMapping("/{sessionId}")
+    public ResponseEntity<Void> deleteSession(@PathVariable UUID sessionId) {
+        sessionExecutionService.deleteSession(sessionId);
+        return ResponseEntity.noContent().build();
     }
 }
 

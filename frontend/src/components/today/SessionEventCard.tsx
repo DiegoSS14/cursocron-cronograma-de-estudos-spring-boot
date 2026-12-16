@@ -7,7 +7,9 @@ import {
   Clock,
   History,
   Repeat,
+  RotateCcw,
   Target,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import type {
@@ -29,6 +31,8 @@ interface SessionEventCardProps {
   isHero?: boolean;
   onCompleteClick?: (session: ScheduledSessionResponse) => void;
   onMissClick?: (session: ScheduledSessionResponse) => void;
+  onReopenClick?: (session: ScheduledSessionResponse) => void;
+  onDeleteClick?: (session: ScheduledSessionResponse) => void;
 }
 
 const PRIORITY_STYLES: Record<
@@ -149,6 +153,8 @@ export function SessionEventCard({
   isHero = false,
   onCompleteClick,
   onMissClick,
+  onReopenClick,
+  onDeleteClick,
 }: SessionEventCardProps) {
   const timeRange = formatTimeRange(
     session.plannedStartAt,
@@ -302,9 +308,21 @@ export function SessionEventCard({
             <XCircle className="w-4 h-4" aria-hidden="true" />
             <span>Não consegui estudar</span>
           </button>
+
+          {onDeleteClick ? (
+            <button
+              type="button"
+              onClick={() => onDeleteClick(session)}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-muted hover:text-error hover:bg-error-container/40 text-xs font-medium transition-colors duration-100 sm:ml-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-error"
+              title="Excluir slot"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Excluir</span>
+            </button>
+          ) : null}
         </footer>
       ) : (
-        <footer className="flex items-center gap-2 pt-1">
+        <footer className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <span
             role="status"
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium ${
@@ -324,6 +342,32 @@ export function SessionEventCard({
                 : "Sessão encerrada como não concluída"}
             </span>
           </span>
+
+          <div className="flex items-center gap-1.5">
+            {onReopenClick ? (
+              <button
+                type="button"
+                onClick={() => onReopenClick(session)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-outline bg-surface text-xs font-medium text-muted hover:text-on-surface hover:bg-surface-subtle transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                title="Voltar sessão para pendente"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Desfazer</span>
+              </button>
+            ) : null}
+
+            {onDeleteClick ? (
+              <button
+                type="button"
+                onClick={() => onDeleteClick(session)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-outline bg-surface text-xs font-medium text-muted hover:text-error hover:bg-error-container/40 transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-error"
+                title="Excluir slot"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Excluir</span>
+              </button>
+            ) : null}
+          </div>
         </footer>
       )}
     </article>

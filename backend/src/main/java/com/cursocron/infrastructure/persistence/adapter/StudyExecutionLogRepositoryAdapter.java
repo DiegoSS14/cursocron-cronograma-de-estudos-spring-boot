@@ -127,6 +127,12 @@ public class StudyExecutionLogRepositoryAdapter implements StudyExecutionLogRepo
     }
 
     @Override
+    @Transactional
+    public void deleteByScheduledSessionId(UUID scheduledSessionId) {
+        jpaRepository.deleteByScheduledSessionId(scheduledSessionId);
+    }
+
+    @Override
     public ExecutionLogPage findByPlanIdFiltered(
             UUID planId,
             UUID topicId,

@@ -177,5 +177,10 @@ public class ScheduledSessionRepositoryAdapter implements ScheduledSessionReposi
     public void deleteByScheduleId(UUID scheduleId) {
         jpaRepository.deleteByScheduleId(scheduleId);
     }
+
+    @Override
+    public void deleteById(UUID sessionId) {
+        jpaRepository.deleteById(sessionId);
+    }
 }
 
