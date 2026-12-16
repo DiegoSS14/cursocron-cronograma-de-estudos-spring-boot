@@ -7,9 +7,10 @@ import com.cursocron.application.port.StudyPlanRepositoryPort;
 import com.cursocron.application.port.StudyTopicRepositoryPort;
 import com.cursocron.application.usecase.CyclicScheduleManagementService;
 import com.cursocron.application.usecase.CyclicScheduleManagementService.CreateScheduleCommand;
+import com.cursocron.application.usecase.CyclicScheduleManagementService.DaySlotInput;
 import com.cursocron.application.usecase.CyclicScheduleManagementService.ScheduleDetailView;
 import com.cursocron.application.usecase.CyclicScheduleManagementService.ScheduledSessionView;
-import com.cursocron.application.usecase.CyclicScheduleManagementService.SlotWindowInput;
+import com.cursocron.application.usecase.CyclicScheduleManagementService.WeekDaySlotsInput;
 import com.cursocron.application.usecase.DefaultPlanIngestionService;
 import com.cursocron.application.usecase.PlanKpiQueryService;
 import com.cursocron.application.usecase.SessionExecutionService;
@@ -248,24 +249,23 @@ class PlanOriginDecouplingContractTest {
         UUID topic1Id = principalTopics.get(0).id();
         UUID topic2Id = principalTopics.get(1).id();
 
-        // 2. Project cyclic schedule starting Monday 2026-12-14 (clock fixed on Tuesday 2026-12-15)
+        // 2. Project cyclic schedule starting Monday 2026-12-14 .. 2026-12-28 (clock fixed on Tuesday 2026-12-15)
+        DaySlotInput slotTopic1 = new DaySlotInput(LocalTime.of(19, 0), LocalTime.of(20, 30), false, topic1Id);
+        DaySlotInput slotTopic2 = new DaySlotInput(LocalTime.of(19, 0), LocalTime.of(20, 30), false, topic2Id);
         ScheduleDetailView createdSchedule = scheduleManagementService.createSchedule(new CreateScheduleCommand(
                 aiPlan.id(),
                 "Turno Noturno — Núcleo 80/20",
                 LocalDate.of(2026, 12, 14),
+                LocalDate.of(2026, 12, 28),
                 "America/Sao_Paulo",
-                EnumSet.of(
-                        DayOfWeek.MONDAY,
-                        DayOfWeek.TUESDAY,
-                        DayOfWeek.WEDNESDAY,
-                        DayOfWeek.THURSDAY,
-                        DayOfWeek.FRIDAY
+                List.of(
+                        new WeekDaySlotsInput(DayOfWeek.MONDAY, List.of(slotTopic1)),
+                        new WeekDaySlotsInput(DayOfWeek.TUESDAY, List.of(slotTopic2)),
+                        new WeekDaySlotsInput(DayOfWeek.WEDNESDAY, List.of(slotTopic1)),
+                        new WeekDaySlotsInput(DayOfWeek.THURSDAY, List.of(slotTopic2)),
+                        new WeekDaySlotsInput(DayOfWeek.FRIDAY, List.of(slotTopic2))
                 ),
-                1,
-                List.of(new SlotWindowInput(0, LocalTime.of(19, 0), LocalTime.of(20, 30), false)),
-                List.of(topic1Id, topic2Id),
-                List.of(),
-                14
+                List.of()
         ));
         UUID scheduleId = createdSchedule.schedule().id();
 
@@ -676,6 +676,13 @@ class PlanOriginDecouplingContractTest {
             store.values().removeIf(s -> s.scheduleId().equals(scheduleId)
                     && s.status() == SessionStatus.PENDENTE
                     && !s.scheduledDate().isBefore(fromDate));
+        }
+
+        @Override
+        public void deletePendingByScheduleIdAfterDate(UUID scheduleId, LocalDate maxDateInclusive) {
+            store.values().removeIf(s -> s.scheduleId().equals(scheduleId)
+                    && s.status() == SessionStatus.PENDENTE
+                    && s.scheduledDate().isAfter(maxDateInclusive));
         }
 
         @Override

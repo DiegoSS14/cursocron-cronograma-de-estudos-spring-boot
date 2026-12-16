@@ -2,12 +2,11 @@ package com.cursocron.domain.schedule;
 
 import com.cursocron.domain.exception.HistoricalDataProtectedException;
 import com.cursocron.domain.model.CyclicSchedule;
-import com.cursocron.domain.model.CyclicSchedule.CycleSlot;
+import com.cursocron.domain.model.DaySlot;
 import com.cursocron.domain.model.ExecutionOutcome;
 import com.cursocron.domain.model.ExecutionSource;
 import com.cursocron.domain.model.ParetoBlock;
 import com.cursocron.domain.model.RescheduleStrategy;
-import com.cursocron.domain.model.ScheduleSlotWindow;
 import com.cursocron.domain.model.ScheduleStatus;
 import com.cursocron.domain.model.ScheduledSession;
 import com.cursocron.domain.model.SessionStatus;
@@ -97,15 +96,13 @@ class KeepAsIsStrategyTest {
                 "Turno Noite",
                 ScheduleStatus.ATIVO,
                 mon,
+                mon.plusDays(28),
                 SAO_PAULO,
-                CyclicSchedule.toBitmask(Set.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY)),
-                1,
-                28,
                 List.of(
-                        new CycleSlot(UUID.randomUUID(), topicA.id(), 0),
-                        new CycleSlot(UUID.randomUUID(), topicB.id(), 1)
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.MONDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicB.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.TUESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id()),
+                        new DaySlot(UUID.randomUUID(), DayOfWeek.WEDNESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicB.id())
                 ),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
                 List.of(),
                 FIXED_NOW,
                 FIXED_NOW
@@ -167,12 +164,9 @@ class KeepAsIsStrategyTest {
                 "Turno Noite",
                 ScheduleStatus.ATIVO,
                 tue,
+                tue.plusDays(28),
                 SAO_PAULO,
-                CyclicSchedule.toBitmask(Set.of(DayOfWeek.TUESDAY)),
-                1,
-                28,
-                List.of(new CycleSlot(UUID.randomUUID(), topicA.id(), 0)),
-                List.of(new ScheduleSlotWindow(UUID.randomUUID(), 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false)),
+                List.of(new DaySlot(UUID.randomUUID(), DayOfWeek.TUESDAY, 0, LocalTime.of(19, 0), LocalTime.of(20, 0), false, topicA.id())),
                 List.of(),
                 FIXED_NOW,
                 FIXED_NOW

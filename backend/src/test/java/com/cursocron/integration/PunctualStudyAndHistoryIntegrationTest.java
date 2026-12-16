@@ -85,17 +85,32 @@ class PunctualStudyAndHistoryIntegrationTest extends AbstractPostgresIntegration
                   "planId": "%s",
                   "name": "Turno Noite — 80/20",
                   "startDate": "%s",
+                  "endDate": "%s",
                   "timezone": "America/Sao_Paulo",
-                  "availableDaysOfWeek": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"],
-                  "slotsPerDay": 2,
-                  "slotWindows": [
-                    { "slotIndex": 0, "startTime": "19:00", "endTime": "20:00", "crossesMidnight": false },
-                    { "slotIndex": 1, "startTime": "20:15", "endTime": "21:15", "crossesMidnight": false }
-                  ],
-                  "cycleTopicIds": ["%s", "%s"],
-                  "projectionHorizonDays": 14
+                  "weekDays": [
+                    { "dayOfWeek": "MONDAY", "slots": [
+                      { "startTime": "19:00", "endTime": "20:00", "crossesMidnight": false, "topicId": "%4$s" },
+                      { "startTime": "20:15", "endTime": "21:15", "crossesMidnight": false, "topicId": "%5$s" }
+                    ]},
+                    { "dayOfWeek": "TUESDAY", "slots": [
+                      { "startTime": "19:00", "endTime": "20:00", "crossesMidnight": false, "topicId": "%4$s" },
+                      { "startTime": "20:15", "endTime": "21:15", "crossesMidnight": false, "topicId": "%5$s" }
+                    ]},
+                    { "dayOfWeek": "WEDNESDAY", "slots": [
+                      { "startTime": "19:00", "endTime": "20:00", "crossesMidnight": false, "topicId": "%4$s" },
+                      { "startTime": "20:15", "endTime": "21:15", "crossesMidnight": false, "topicId": "%5$s" }
+                    ]},
+                    { "dayOfWeek": "THURSDAY", "slots": [
+                      { "startTime": "19:00", "endTime": "20:00", "crossesMidnight": false, "topicId": "%4$s" },
+                      { "startTime": "20:15", "endTime": "21:15", "crossesMidnight": false, "topicId": "%5$s" }
+                    ]},
+                    { "dayOfWeek": "FRIDAY", "slots": [
+                      { "startTime": "19:00", "endTime": "20:00", "crossesMidnight": false, "topicId": "%4$s" },
+                      { "startTime": "20:15", "endTime": "21:15", "crossesMidnight": false, "topicId": "%5$s" }
+                    ]}
+                  ]
                 }
-                """.formatted(planId, startDate, principalTopic1, principalTopic2);
+                """.formatted(planId, startDate, startDate.plusDays(14), principalTopic1, principalTopic2);
 
         MvcResult scheduleResult = mockMvc.perform(post("/api/v1/schedules")
                         .contentType(MediaType.APPLICATION_JSON)

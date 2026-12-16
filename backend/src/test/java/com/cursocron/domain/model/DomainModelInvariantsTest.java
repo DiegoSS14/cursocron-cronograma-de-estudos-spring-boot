@@ -117,35 +117,44 @@ class DomainModelInvariantsTest {
     }
 
     @Test
-    void shouldSupportMidnightCrossingSlotWindowAndBitmask() {
-        ScheduleSlotWindow overnight = new ScheduleSlotWindow(
+    void shouldSupportMidnightCrossingDaySlotAndDateBounds() {
+        UUID topicId = UUID.randomUUID();
+        DaySlot mondayOvernight = new DaySlot(
                 UUID.randomUUID(),
+                DayOfWeek.MONDAY,
                 0,
                 LocalTime.of(23, 0),
                 LocalTime.of(0, 30),
-                true
+                true,
+                topicId
         );
-        assertThat(overnight.crossesMidnight()).isTrue();
+        DaySlot wednesdayOvernight = new DaySlot(
+                UUID.randomUUID(),
+                DayOfWeek.WEDNESDAY,
+                0,
+                LocalTime.of(23, 0),
+                LocalTime.of(0, 30),
+                true,
+                topicId
+        );
+        assertThat(mondayOvernight.crossesMidnight()).isTrue();
 
-        short mask = CyclicSchedule.toBitmask(Set.of(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY));
         CyclicSchedule schedule = new CyclicSchedule(
                 UUID.randomUUID(),
                 UUID.randomUUID(),
                 "Turno Noite",
                 ScheduleStatus.ATIVO,
                 LocalDate.of(2026, 12, 14),
+                LocalDate.of(2027, 1, 11),
                 ZoneId.of("America/Sao_Paulo"),
-                mask,
-                1,
-                28,
-                List.of(new CyclicSchedule.CycleSlot(UUID.randomUUID(), UUID.randomUUID(), 0)),
-                List.of(overnight),
+                List.of(mondayOvernight, wednesdayOvernight),
                 List.of(),
                 now,
                 now
         );
-        assertThat(schedule.isDateAvailable(LocalDate.of(2026, 12, 14))).isTrue(); // Monday
-        assertThat(schedule.isDateAvailable(LocalDate.of(2026, 12, 15))).isFalse(); // Tuesday
+        assertThat(schedule.isActiveOn(LocalDate.of(2026, 12, 14))).isTrue(); // Monday
+        assertThat(schedule.isActiveOn(LocalDate.of(2026, 12, 15))).isFalse(); // Tuesday
+        assertThat(schedule.isActiveOn(LocalDate.of(2027, 1, 12))).isFalse(); // After endDate
     }
 }
 
