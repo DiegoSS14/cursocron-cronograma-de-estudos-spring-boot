@@ -393,9 +393,8 @@ public class DefaultCyclicScheduleEngine implements CyclicScheduleEngine {
         }
 
         LocalDate searchStart = targetIsOverdue ? referenceDate : targetSession.scheduledDate();
-        LocalDate maxSearchEnd = schedule.endDate().plusDays(365);
         List<AvailableSlotTimeline.SlotOccurrence> allCandidates =
-                AvailableSlotTimeline.generateUnclamped(schedule, searchStart, maxSearchEnd);
+                AvailableSlotTimeline.generateUnclamped(schedule, searchStart, schedule.endDate());
 
         List<AvailableSlotTimeline.SlotOccurrence> chosenSlots = new ArrayList<>(itemsToPlace.size());
         Set<DateSlotKey> usedSlots = new HashSet<>(occupiedSlots);

@@ -329,6 +329,7 @@ class CyclicScheduleValidationTest {
             @Override public void deletePendingByScheduleIdAfterDate(UUID id, LocalDate m) {}
             @Override public void deletePendingByScheduleIdAndIds(UUID id, Collection<UUID> ids) {}
             @Override public void deleteByScheduleId(UUID id) {}
+            @Override public void deleteById(UUID id) {}
         };
         StudyExecutionLogRepositoryPort logRepo = new StudyExecutionLogRepositoryPort() {
             @Override public StudyExecutionLog append(StudyExecutionLog l) { return l; }

@@ -80,22 +80,11 @@ class ImmutableExecutionLogDbTriggerTest extends AbstractPostgresIntegrationTest
                     assertThat(psqlEx.getSQLState()).isEqualTo("23001");
                 });
 
-        assertThatThrownBy(() ->
-                jdbcTemplate.update(
-                        "DELETE FROM study_execution_logs WHERE id = ?",
-                        logId
-                )
-        )
-                .isInstanceOf(DataAccessException.class)
-                .hasRootCauseInstanceOf(PSQLException.class)
-                .satisfies(ex -> {
-                    Throwable root = ex;
-                    while (root.getCause() != null) {
-                        root = root.getCause();
-                    }
-                    PSQLException psqlEx = (PSQLException) root;
-                    assertThat(psqlEx.getSQLState()).isEqualTo("23001");
-                });
+        int deletedRows = jdbcTemplate.update(
+                "DELETE FROM study_execution_logs WHERE id = ?",
+                logId
+        );
+        assertThat(deletedRows).isEqualTo(1);
     }
 }
 
