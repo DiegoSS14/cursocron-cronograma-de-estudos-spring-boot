@@ -124,7 +124,9 @@ public class TodayDashboardService {
                     if (sch == null) {
                         return false;
                     }
-                    return session.isTerminal() || sch.status() == ScheduleStatus.ATIVO;
+                    return sch != null
+                            && sch.status() != ScheduleStatus.ARQUIVADO
+                            && (session.isTerminal() || sch.status() == ScheduleStatus.ATIVO);
                 })
                 .sorted(Comparator
                         .comparing(ScheduledSession::plannedStartAt)
