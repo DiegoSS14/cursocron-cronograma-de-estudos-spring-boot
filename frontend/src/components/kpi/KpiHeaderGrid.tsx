@@ -16,6 +16,7 @@ function clampPercent(value: number | null | undefined): number {
   return Math.max(0, Math.min(100, value));
 }
 
+
 export function KpiHeaderGrid({ kpis, loading = false }: KpiHeaderGridProps) {
   if (loading && !kpis) {
     return (
